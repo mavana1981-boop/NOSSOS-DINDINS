@@ -186,13 +186,46 @@ def _data(s):
     return datetime.fromisoformat(str(s).replace("Z", "+00:00")).date()
 
 
+def _final_do_cartao(meta):
+    """Últimos 4 dígitos do plástico que fez a compra (quando o banco informa)."""
+    num = "".join(ch for ch in str(meta.get("cardNumber") or "") if ch.isdigit())
+    return num[-4:] if len(num) >= 4 else None
+
+
+def _cartoes_por_final(user_id, link):
+    """final → Card do app, para separar compras de plásticos diferentes que o
+    banco entrega numa mesma conta de cartão (ex.: Visa e Mastercard)."""
+    from app.models import Card
+    m = {}
+    for c in Card.query.filter_by(user_id=user_id, is_active=True).all():
+        if c.last_digits and len(c.last_digits) == 4:
+            m.setdefault(c.last_digits, c)
+    try:
+        from app.carteira import mapa, obter_config
+        cfg = obter_config(user_id, criar=False)
+        if cfg:
+            for final, cid in mapa(cfg).items():
+                c = Card.query.filter_by(id=cid, user_id=user_id, is_active=True).first()
+                if c:
+                    m.setdefault(final, c)
+    except Exception as ex:
+        print(f"[pluggy] mapa de finais falhou: {ex}")
+    # O próprio número da conta Pluggy aponta para o cartão vinculado
+    if link.number_last4 and link.card:
+        m[link.number_last4] = link.card
+    return m
+
+
 def sincronizar_link(api_key, link, diag=None):
     """Importa compras novas de um cartão vinculado. Retorna (batch_id, qtde).
 
     Se `diag` (dict) for passado, é preenchido com as contagens do que veio da Pluggy.
+    Compras de outro plástico (final de cartão de outro Card do app) vão para
+    aquele cartão; ficam em diag["outros"] = [(card, batch_id, qtde)].
     """
     if diag is None:
         diag = {}
+    from collections import Counter
     from app import db
     from app.models import CardEntry
     from app.routes.cards import finalizar_lote
@@ -206,26 +239,50 @@ def sincronizar_link(api_key, link, diag=None):
     desde = link.sync_from or (ate - timedelta(days=30))
     txs = list_transactions(api_key, link.account_id, desde, ate)
     diag.update(desde=desde, recebidas=len(txs), importadas=0, ja_importadas=0,
-                pendentes=0, pagamentos=0, ja_lancadas=0)
+                pendentes=0, pagamentos=0, ja_lancadas=0, outros=[])
+    finais_vistos = Counter()
+    por_final = _cartoes_por_final(link.user_id, link)
 
+    ids_atuais = {tx["id"] for tx in txs}
+    # pluggy_tx_id de todos os cartões do usuário (o id é único na Pluggy)
     ids_existentes = {
         r[0] for r in db.session.query(CardEntry.pluggy_tx_id)
-        .filter(CardEntry.card_id == card.id, CardEntry.pluggy_tx_id.isnot(None)).all()
-    }
-    # Dedup "suave" contra lançamentos manuais/PDF: (descrição, valor, data)
-    existentes_suaves = {
-        (e.description[:40].upper().strip(), str(round(float(e.amount), 2)), e.entry_date)
-        for e in CardEntry.query.filter(
-            CardEntry.card_id == card.id,
-            CardEntry.entry_date >= desde,
-            CardEntry.status != "excluido",
-        ).all()
+        .filter(CardEntry.user_id == link.user_id, CardEntry.pluggy_tx_id.isnot(None)).all()
     }
 
-    batch_id = "of" + uuid.uuid4().hex[:6]
-    qtde = 0
+    suaves_cache, orfaos_cache = {}, {}
+
+    def _suaves(c):
+        # Dedup "suave" contra lançamentos manuais/PDF: (descrição, valor, data)
+        if c.id not in suaves_cache:
+            suaves_cache[c.id] = {
+                (e.description[:40].upper().strip(), str(round(float(e.amount), 2)), e.entry_date)
+                for e in CardEntry.query.filter(
+                    CardEntry.card_id == c.id,
+                    CardEntry.entry_date >= desde,
+                    CardEntry.status != "excluido",
+                ).all()
+            }
+        return suaves_cache[c.id]
+
+    def _orfaos(c):
+        # Lançamentos com id da Pluggy que não veio mais (compra PENDING que
+        # virou POSTED com outro id). Só dentro do período consultado.
+        if c.id not in orfaos_cache:
+            orfaos_cache[c.id] = [
+                e for e in CardEntry.query.filter(
+                    CardEntry.card_id == c.id,
+                    CardEntry.pluggy_tx_id.isnot(None),
+                    CardEntry.status != "excluido",
+                    CardEntry.entry_date >= desde,
+                ).all() if e.pluggy_tx_id not in ids_atuais
+            ]
+        return orfaos_cache[c.id]
+
+    lotes = {}   # card.id → [card, batch_id, qtde]
     _carteira_casados = []
     for tx in txs:
+        finais_vistos[_final_do_cartao(tx.get("creditCardMetadata") or {}) or "?"] += 1
         if tx["id"] in ids_existentes:
             diag["ja_importadas"] += 1
             continue
@@ -234,34 +291,50 @@ def sincronizar_link(api_key, link, diag=None):
             diag["pagamentos"] += 1
             continue
         meta = tx.get("creditCardMetadata") or {}
+        final_tx = _final_do_cartao(meta)
+        alvo = por_final.get(final_tx, card) if final_tx else card
         entry_date = _data(tx.get("date")) or ate
         valor = Decimal(str(abs(float(tx.get("amount") or 0)))).quantize(Decimal("0.01"))
         if valor <= 0:
             continue
         desc = (tx.get("description") or tx.get("descriptionRaw") or "Sem descrição").strip()[:160]
-        # Compra que já entrou pela notificação da Carteira do Google: só confirma
         _tp = int(meta.get("totalInstallments") or 1)
         _pn = int(meta.get("installmentNumber") or 1)
+
+        # Mesma compra que já tinha entrado com outro id (PENDING → POSTED)
+        orfaos = _orfaos(alvo)
+        _o = next((e for e in sorted(orfaos, key=lambda e: abs((e.entry_date - entry_date).days))
+                   if e.amount == valor and abs((e.entry_date - entry_date).days) <= 3
+                   and (e.installment_no or 1) == _pn), None)
+        if _o is not None:
+            orfaos.remove(_o)
+            _o.pluggy_tx_id = tx["id"]
+            if (tx.get("status") or "").upper() != "PENDING" and _o.notes:
+                _o.notes = _o.notes.replace(" (compra pendente na fatura)", "")
+            ids_existentes.add(tx["id"])
+            diag["reconfirmadas"] = diag.get("reconfirmadas", 0) + 1
+            continue
+
+        # Compra que já entrou pela notificação da Carteira do Google: só confirma
         if _pn == 1:
             from app.carteira import casar_com_pluggy as _ccp
-            _casado = _ccp(card, valor, entry_date, tx["id"], _tp, _pn, desc=desc)
+            _casado = _ccp(alvo, valor, entry_date, tx["id"], _tp, _pn, desc=desc)
             if _casado:
                 _carteira_casados.append(_casado)
                 ids_existentes.add(tx["id"])
                 diag["confirmadas_carteira"] = diag.get("confirmadas_carteira", 0) + 1
                 continue
-        if (desc[:40].upper(), str(round(float(valor), 2)), entry_date) in existentes_suaves:
+        if (desc[:40].upper(), str(round(float(valor), 2)), entry_date) in _suaves(alvo):
             diag["ja_lancadas"] += 1
             continue
 
-        total_parc = int(meta.get("totalInstallments") or 1)
-        parc_no = int(meta.get("installmentNumber") or 1)
+        total_parc, parc_no = _tp, _pn
         # Parcela 2+ já foi lançada automaticamente a partir da 1ª — ignorar
         from app.utils import e_parcela_seguinte_importada as _epsi
         if _epsi(total_parc, parc_no):
             diag["parcelas_seguintes"] = diag.get("parcelas_seguintes", 0) + 1
             continue
-        yr, mo = get_billing_month(entry_date, card.closing_day)
+        yr, mo = get_billing_month(entry_date, alvo.closing_day)
         from app.utils import ajustar_fatura_por_fechamento as _afpf
         _bm_calc = f"{yr}-{mo:02d}"
         _bm_aj = _afpf(link.user_id, entry_date, _bm_calc, permitir_recuar=True)
@@ -269,8 +342,9 @@ def sincronizar_link(api_key, link, diag=None):
         billing_month = (_bm_aj if _bm_aj < _bm_calc
                          else get_open_billing_month(link.user_id, _bm_aj))
 
+        lote = lotes.setdefault(alvo.id, [alvo, "of" + uuid.uuid4().hex[:6], 0])
         db.session.add(CardEntry(
-            card_id=card.id,
+            card_id=alvo.id,
             user_id=link.user_id,
             description=desc,
             amount=valor,
@@ -280,23 +354,23 @@ def sincronizar_link(api_key, link, diag=None):
             installment_no=parc_no,
             category="A classificar",
             status="em_avaliacao",
-            batch_id=batch_id,
+            batch_id=lote[1],
             billing_month=billing_month,
             pluggy_tx_id=tx["id"],
             notes="Importado via Open Finance" + (
                 " (compra pendente na fatura)" if (tx.get("status") or "").upper() == "PENDING" else ""),
         ))
         ids_existentes.add(tx["id"])
+        _suaves(alvo).add((desc[:40].upper(), str(round(float(valor), 2)), entry_date))
         if (tx.get("status") or "").upper() == "PENDING":
             diag["pendentes"] += 1
-        qtde += 1
+        lote[2] += 1
 
-    diag["importadas"] = qtde
-    if diag.get("confirmadas_carteira"):
-        db.session.flush()
-    if qtde:
-        db.session.flush()
-        finalizar_lote(card.id, batch_id, link.user_id)  # parcelas planejadas + regras
+    diag["finais"] = dict(finais_vistos)
+    diag["importadas"] = sum(l[2] for l in lotes.values())
+    db.session.flush()
+    for alvo, batch_id, n in lotes.values():
+        finalizar_lote(alvo.id, batch_id, link.user_id)  # parcelas planejadas + regras
     db.session.commit()
     if _carteira_casados:
         try:
@@ -304,7 +378,9 @@ def sincronizar_link(api_key, link, diag=None):
             avisar_pendentes(_carteira_casados)
         except Exception as ex:
             print(f"[pluggy] aviso da carteira falhou: {ex}")
-    return (batch_id if qtde else None), qtde
+    principal = lotes.get(card.id)
+    diag["outros"] = [tuple(l) for cid, l in lotes.items() if cid != card.id]
+    return (principal[1], principal[2]) if principal else (None, 0)
 
 
 def _atualizar_cartoes(api_key, item):
@@ -326,6 +402,45 @@ def _atualizar_cartoes(api_key, item):
     db.session.flush()
 
 
+def _avisar_lote(user_id, card, batch_id, qtde):
+    """Push das compras novas que chegaram pelo Open Finance num cartão."""
+    from app.notificar import notificar
+    mensagem = "Chegaram pelo Open Finance. Revise e aprove os lançamentos."
+    _ids_lote, _cats = [], ""
+    try:
+        from app.agente_andamento import gastos_do_lote
+        from app.models import Expense
+        _ids_lote = gastos_do_lote([batch_id])
+        _nomes = [x.description for x in (Expense.query.get(i) for i in _ids_lote) if x]
+        if _nomes:
+            _cats = ", ".join(_nomes[:3]) + ("…" if len(_nomes) > 3 else "")
+    except Exception as e:
+        print(f"[pluggy] categorias do lote falharam: {e}")
+    try:
+        from app.agente_andamento import andamento_com_lote, hoje_brasilia
+        andamento = andamento_com_lote(user_id, hoje_brasilia(), [batch_id], primeiro=_ids_lote)
+        if andamento:
+            mensagem = f"Revise e aprove. Andamento:\n{andamento}"
+    except Exception as e:
+        print(f"[pluggy] andamento para o aviso falhou: {e}")
+    try:
+        from app.routes.dashboard import resumo_metas_partes
+        _rm = resumo_metas_partes(user_id, primeiro=_ids_lote)
+        if _rm:
+            mensagem += "\n\n🎯 Metas da parte do mês:\n" + _rm
+    except Exception as e:
+        print(f"[pluggy] resumo das metas falhou: {e}")
+    if _cats:
+        mensagem = f"🏷️ {_cats}\n" + mensagem
+    notificar(
+        user_id,
+        (f"💳 {_cats} · " if _cats else "💳 ") + f"{qtde} compra(s) nova(s) em {card.name}",
+        mensagem,
+        link=f"/cartoes/{card.id}/lote/{batch_id}/revisao",
+        tag=f"openfinance-{card.id}",
+    )
+
+
 def sincronizar_usuario(user_id, relatorio=None):
     """Sincroniza todos os cartões vinculados do usuário. Retorna lista de resultados.
 
@@ -345,6 +460,9 @@ def sincronizar_usuario(user_id, relatorio=None):
             item.status = info.get("status")
             _atualizar_cartoes(api_key, item)
             db.session.refresh(item)
+            print(f"[pluggy] usuário {user_id} conexão {item.connector_name} status={item.status} "
+                  f"execução={info.get('executionStatus')} atualizada={info.get('lastUpdatedAt')} "
+                  f"contas={[(l.account_name, l.number_last4, l.card.name if l.card else None) for l in item.accounts]}")
             for link in item.accounts:
                 nome = f"{link.account_name}" + (f" ••{link.number_last4}" if link.number_last4 else "")
                 if not link.card_id:
@@ -354,6 +472,7 @@ def sincronizar_usuario(user_id, relatorio=None):
                 diag = {}
                 batch_id, qtde = sincronizar_link(api_key, link, diag)
                 if diag:
+                    finais = ", ".join(f"••{k}: {v}" for k, v in sorted(diag.get("finais", {}).items()))
                     relatorio.append({"tipo": "info", "texto": (
                         f"{nome} → {link.card.name}: desde {diag['desde']:%d/%m/%Y}, "
                         f"a Pluggy devolveu {diag['recebidas']} transação(ões); "
@@ -361,46 +480,17 @@ def sincronizar_usuario(user_id, relatorio=None):
                         f"{diag['ja_lancadas']} já lançada(s) à mão/PDF, das importadas {diag['pendentes']} ainda pendente(s) no banco, "
                         f"{diag['pagamentos']} pagamento(s)/estorno(s)"
                         + (f", {diag['confirmadas_carteira']} lançada(s) pela Carteira do Google e agora confirmada(s)"
-                           if diag.get('confirmadas_carteira') else "") + ".")})
-                if qtde:
-                    resultados.append({"card": link.card, "batch_id": batch_id, "qtde": qtde})
-                    mensagem = "Chegaram pelo Open Finance. Revise e aprove os lançamentos."
-                    _ids_lote, _cats = [], ""
-                    try:
-                        from app.agente_andamento import gastos_do_lote
-                        from app.models import Expense
-                        _ids_lote = gastos_do_lote([batch_id])
-                        _nomes = [x.description for x in
-                                  (Expense.query.get(i) for i in _ids_lote) if x]
-                        if _nomes:
-                            _cats = ", ".join(_nomes[:3]) + ("…" if len(_nomes) > 3 else "")
-                    except Exception as e:
-                        print(f"[pluggy] categorias do lote falharam: {e}")
-                    try:
-                        from app.agente_andamento import andamento_com_lote, hoje_brasilia
-                        andamento = andamento_com_lote(user_id, hoje_brasilia(), [batch_id],
-                                                       primeiro=_ids_lote)
-                        if andamento:
-                            mensagem = f"Revise e aprove. Andamento:\n{andamento}"
-                    except Exception as e:
-                        print(f"[pluggy] andamento para o aviso falhou: {e}")
-                    try:
-                        from app.routes.dashboard import resumo_metas_partes
-                        _rm = resumo_metas_partes(user_id, primeiro=_ids_lote)
-                        if _rm:
-                            mensagem += "\n\n🎯 Metas da parte do mês:\n" + _rm
-                    except Exception as e:
-                        print(f"[pluggy] resumo das metas falhou: {e}")
-                    if _cats:
-                        mensagem = f"🏷️ {_cats}\n" + mensagem
-                    notificar(
-                        user_id,
-                        (f"💳 {_cats} · " if _cats else "💳 ")
-                        + f"{qtde} compra(s) nova(s) em {link.card.name}",
-                        mensagem,
-                        link=f"/cartoes/{link.card_id}/lote/{batch_id}/revisao",
-                        tag=f"openfinance-{link.card_id}",
-                    )
+                           if diag.get('confirmadas_carteira') else "")
+                        + (f", {diag['reconfirmadas']} já lançada(s) que mudaram de id no banco (pendente → fechada)"
+                           if diag.get('reconfirmadas') else "")
+                        + "".join(f", {n} enviada(s) para {c.name} pelo final do cartão"
+                                  for c, _b, n in diag.get("outros", []))
+                        + (f". Transações por final do plástico: {finais}" if finais else "")
+                        + ".")})
+                lotes = ([(link.card, batch_id, qtde)] if qtde else []) + list(diag.get("outros", []))
+                for c_lote, b_lote, n_lote in lotes:
+                    resultados.append({"card": c_lote, "batch_id": b_lote, "qtde": n_lote})
+                    _avisar_lote(user_id, c_lote, b_lote, n_lote)
             item.last_sync_at = datetime.utcnow()
             item.last_error = None
         except PluggyError as e:
@@ -409,6 +499,8 @@ def sincronizar_usuario(user_id, relatorio=None):
             relatorio.append({"tipo": "erro", "texto": f"{item.connector_name or 'Conexão'}: {e}"})
             print(f"[pluggy] item {item.item_id}: {e}")
         db.session.commit()
+    for linha in relatorio:
+        print(f"[pluggy] usuário {user_id} {linha['tipo']}: {linha['texto']}")
     return resultados
 
 

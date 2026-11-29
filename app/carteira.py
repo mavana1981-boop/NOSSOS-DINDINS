@@ -20,6 +20,7 @@ MARCA_AGUARDANDO = "📱 Carteira do Google — aguardando confirmação do Open
 MARCA_CONFIRMADO = "📱 Carteira do Google — ✓ confirmado pelo Open Finance"
 JANELA_DIAS = 3            # diferença máxima de data entre notificação e Pluggy
 JANELA_DUPLICADA_MIN = 10  # mesma notificação repetida nesse intervalo é ignorada
+JANELA_REPETIDA_MIN = 45   # mesmo cartão+valor+loja compatível nesse intervalo = mesma compra
 
 _RX_VALOR = re.compile(r"R\$\s*(\d{1,3}(?:\.\d{3})*,\d{2}|\d+,\d{2}|\d+(?:\.\d{2})?)")
 _RX_VALOR_SOLTO = re.compile(r"(?<![\d.,])(\d{1,3}(?:\.\d{3})*,\d{2})(?![\d])")
@@ -345,6 +346,60 @@ def lancar(user_id, card, valor, loja, entry_date=None, avisar=True):
     return e
 
 
+def _norm_loja(s):
+    return re.sub(r"[^A-Z0-9]", "", (s or "").upper())[:12]
+
+
+def _mesma_loja(a, b):
+    """Lojas compatíveis: iguais, uma contém a outra, ou alguma é genérica."""
+    if not a or not b or LOJA_PADRAO in (a, b):
+        return True
+    na, nb = _norm_loja(a), _norm_loja(b)
+    return not na or not nb or na.startswith(nb[:6]) or nb.startswith(na[:6])
+
+
+def ja_lancada(user_id, card, valor, loja):
+    """Procura a mesma compra já no app. Devolve (lançamento, motivo) ou (None, None).
+
+    1) Outra notificação da Carteira, mesmo cartão e valor, nos últimos
+       JANELA_REPETIDA_MIN minutos, com loja compatível — o Android reposta a
+       notificação (ex.: primeiro sem a loja, depois com) e o texto muda.
+    2) Compra que o Open Finance já trouxe: mesmo cartão e valor, data ±1 dia,
+       ainda sem notificação da Carteira ligada a ela.
+    """
+    from app.models import CardEntry, CarteiraNotificacao
+    from app.agente_andamento import hoje_brasilia
+    agora = datetime.utcnow()
+    recentes = CardEntry.query.filter(
+        CardEntry.card_id == card.id, CardEntry.user_id == user_id,
+        CardEntry.origem == "carteira", CardEntry.amount == valor,
+        CardEntry.status != "excluido",
+        CardEntry.created_at >= agora - timedelta(minutes=JANELA_REPETIDA_MIN),
+    ).order_by(CardEntry.id.desc()).all()
+    for e in recentes:
+        if _mesma_loja(e.description, loja):
+            return e, "notificação repetida da Carteira"
+
+    hoje = hoje_brasilia()
+    ligados = {r[0] for r in CarteiraNotificacao.query
+               .with_entities(CarteiraNotificacao.entry_id)
+               .filter(CarteiraNotificacao.user_id == user_id,
+                       CarteiraNotificacao.entry_id.isnot(None),
+                       CarteiraNotificacao.created_at >= agora - timedelta(days=5)).all()}
+    do_banco = CardEntry.query.filter(
+        CardEntry.card_id == card.id, CardEntry.user_id == user_id,
+        CardEntry.pluggy_tx_id.isnot(None),
+        (CardEntry.origem.is_(None)) | (CardEntry.origem != "carteira"),
+        CardEntry.amount == valor, CardEntry.status != "excluido",
+        CardEntry.entry_date >= hoje - timedelta(days=1),
+        CardEntry.entry_date <= hoje + timedelta(days=1),
+    ).all()
+    for e in do_banco:
+        if e.id not in ligados:
+            return e, "já veio pelo Open Finance"
+    return None, None
+
+
 def receber(user_id, titulo, texto, app_origem=None):
     """Processa uma notificação. Retorna o registro CarteiraNotificacao."""
     from app import db
@@ -382,6 +437,19 @@ def receber(user_id, titulo, texto, app_origem=None):
         db.session.commit()
         return reg
 
+    # Mesma compra já lançada (notificação repetida com texto diferente, ou o
+    # Open Finance trouxe antes): não cria outro lançamento.
+    existente, motivo = ja_lancada(user_id, card, info["valor"], info["loja"])
+    if existente:
+        if renomear_generico(existente, info["loja"]):
+            db.session.flush()
+        reg.resultado, reg.entry_id = "duplicada", existente.id
+        reg.detalhe = f"mesma compra do lançamento #{existente.id} ({motivo})"
+        db.session.add(reg)
+        db.session.commit()
+        avisar_pendentes([existente])
+        return reg
+
     try:
         e = lancar(user_id, card, info["valor"], info["loja"])
         reg.resultado, reg.entry_id = "lancado", e.id
@@ -397,27 +465,45 @@ def receber(user_id, titulo, texto, app_origem=None):
 
 # ── Confirmação pelo Open Finance ────────────────────────────────────────────
 
-def casar_com_pluggy(card, valor, data_tx, tx_id, total_parc=1, parc_no=1, desc=None):
+def casar_com_pluggy(card, valor, data_tx, tx_id, total_parc=1, parc_no=1, desc=None,
+                     ids_orfaos=None):
     """Se houver lançamento da Carteira aguardando com o mesmo valor e data
-    próxima, grava nele o pluggy_tx_id e devolve-o; senão devolve None."""
+    próxima, grava nele o pluggy_tx_id e devolve-o; senão devolve None.
+
+    Também casa com lançamento da Carteira que já tinha um pluggy_tx_id que
+    sumiu da Pluggy (`ids_orfaos`): a compra PENDING ganha outro id ao virar
+    POSTED. E, se a notificação caiu em outro cartão do usuário (cartão padrão),
+    move o lançamento para o cartão que o banco informou."""
     from app.models import CardEntry
     from app.utils import aplicar_regra_fixa, gerar_parcelas_futuras
 
-    cands = CardEntry.query.filter(
-        CardEntry.card_id == card.id,
+    base = [
+        CardEntry.user_id == card.user_id,
         CardEntry.origem == "carteira",
-        CardEntry.pluggy_tx_id.is_(None),
         CardEntry.status != "excluido",
         CardEntry.amount == valor,
         CardEntry.entry_date >= data_tx - timedelta(days=JANELA_DIAS),
         CardEntry.entry_date <= data_tx + timedelta(days=JANELA_DIAS),
-    ).all()
+    ]
+    sem_id = CardEntry.pluggy_tx_id.is_(None)
+    if ids_orfaos:
+        sem_id = sem_id | CardEntry.pluggy_tx_id.in_(list(ids_orfaos))
+    cands = CardEntry.query.filter(CardEntry.card_id == card.id, sem_id, *base).all()
+    if not cands:
+        # Outro cartão: só lançamentos sem id do banco (nunca rouba de outra conta)
+        cands = CardEntry.query.filter(CardEntry.card_id != card.id,
+                                       CardEntry.pluggy_tx_id.is_(None), *base).all()
     if not cands:
         return None
-    e = min(cands, key=lambda c: (abs((c.entry_date - data_tx).days), c.id))
+    e = min(cands, key=lambda c: (c.card_id != card.id,
+                                  abs((c.entry_date - data_tx).days), c.id))
+    reconfirmacao = e.pluggy_tx_id is not None   # só troca de id: não avisa de novo
+    if e.card_id != card.id:
+        e.card_id = card.id
+        e.billing_month = _fatura(card.user_id, card, data_tx)
     e.pluggy_tx_id = tx_id
     e.notes = (e.notes or "").replace(MARCA_AGUARDANDO, MARCA_CONFIRMADO) or MARCA_CONFIRMADO
-    e._avisar_confirmacao = True   # avisa mesmo se já estava categorizada
+    e._avisar_confirmacao = not reconfirmacao   # avisa mesmo se já estava categorizada
     if e.entry_date != data_tx:
         e.entry_date = data_tx
     # Notificação sem o nome da loja: usa a descrição do banco
