@@ -395,11 +395,17 @@ def list_cards():
 
     # Totais por cartão — só billing_month explícito do mês selecionado
     card_data = {}
+    from sqlalchemy import func as _func_pend
+    _pend = dict(db.session.query(CardEntry.card_id, _func_pend.count(CardEntry.id))
+                 .filter(CardEntry.card_id.in_(card_ids),
+                         CardEntry.status == "em_avaliacao")
+                 .group_by(CardEntry.card_id).all()) if card_ids else {}
     for card in cards:
         entries_card = [e for e in all_entries if e.card_id == card.id]
         card_data[card.id] = {
             "total": sum(float(e.amount) for e in entries_card),
             "count": len(entries_card),
+            "pendentes": int(_pend.get(card.id, 0)),
         }
 
 
