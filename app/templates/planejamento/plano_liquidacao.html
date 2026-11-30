@@ -110,7 +110,7 @@ function simulate(useReal){
     const r=useReal?S.realized[key(t)]:null;const actual=r?Math.max(0,+r.antec||0):planned;
     if(r){const sf=planned-actual;if(sf>0.5){if(S.catchup==='aporte'){let u=t+1;while(u<240){const e=ym(u);if((e.m===0||e.m===6)&&u>=2)break;u++}add[u]=(add[u]||0)+sf}else if(S.catchup==='6m'){for(let k=1;k<=6;k++)add[t+k]=(add[t+k]||0)+sf/6}}}
     let folha=0,bb2=0;
-    for(const l of L){if(end[l.id])continue;l.bal*=1+l.rate/100;if(t>=l.start){const pay=Math.min(l.parc,l.bal);l.bal-=pay;if(l.id==='bb2')bb2+=pay;else folha+=pay}}
+    for(const l of L){if(end[l.id])continue;l.bal*=1+l.rate/100;if(t>=l.start){const pay=Math.min(l.parc,l.bal);l.bal-=pay;if(l.id==='bb2'&&S.op97&&t>=13)bb2+=pay;else folha+=pay}}
     let pool=actual;const dest=[];
     for(const id of order){const l=by[id];if(end[id]||pool<=0.01)continue;const u=Math.min(pool,l.bal);if(u>0.5){const nb=nrem(l,t);l.bal-=u;pool-=u;dest.push({name:l.name,u,n:Math.max(0,nb-nrem(l,t))})}}
     const quit=[];for(const l of L){if(!end[l.id]&&l.bal<=0.01){end[l.id]=t;freed+=l.parc;quit.push(l.name)}}
