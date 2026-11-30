@@ -343,6 +343,14 @@ def plano_liquidacao():
                            atualizado=p.updated_at if p else None)
 
 
+def _mensal_plano(v):
+    try:
+        v = float(v)
+        return v if 0 <= v <= 1_000_000 else 3000.0
+    except (TypeError, ValueError):
+        return 3000.0
+
+
 @planejamento_bp.route("/plano-liquidacao/salvar", methods=["POST"])
 @login_required
 def plano_liquidacao_salvar():
@@ -369,6 +377,7 @@ def plano_liquidacao_salvar():
     estado = {"v": 1,
               "catchup": o.get("catchup") if o.get("catchup") in ("aporte", "6m", "none") else "aporte",
               "op97": bool(o.get("op97", True)), "realized": realized,
+              "mensal": _mensal_plano(o.get("mensal")),
               "params": params or None}
     p = PlanoLiquidacao.query.filter_by(user_id=current_user.id).first()
     if not p:
