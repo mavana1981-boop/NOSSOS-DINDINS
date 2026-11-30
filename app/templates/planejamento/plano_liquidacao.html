@@ -7,6 +7,7 @@
   .pl-fig > svg { position:absolute; inset:0; width:100%; height:100%; }
   .pl-legend { display:flex; gap:18px; flex-wrap:wrap; font-size:.8rem; color:var(--text-dim); margin-top:8px; }
   .pl-legend i { display:inline-block; width:22px; height:3px; vertical-align:middle; margin-right:6px; background:var(--green); }
+  .pl-legend i.z { background:none; border-top:2px dotted var(--red); height:0; }
   .pl-legend i.o { background:none; border-top:2px dashed var(--gold); height:0; }
   .pl-tbl { width:100%; border-collapse:collapse; font-size:.88rem; }
   .pl-tbl th { text-align:left; font-size:.72rem; text-transform:uppercase; letter-spacing:.06em; color:var(--text-faint);
@@ -64,7 +65,7 @@
 <div class="card mb-3">
   <h3 style="margin-top:0">Saldo devedor total</h3>
   <div class="pl-fig"><svg id="chart" role="img" aria-label="Saldo devedor total: plano original e projeção atual"></svg></div>
-  <div class="pl-legend"><span><i></i>Projeção com o que foi realizado</span><span><i class="o"></i>Plano original</span><span id="pl-iguais" class="text-dim"></span></div>
+  <div class="pl-legend"><span><i></i>Projeção com o que foi realizado</span><span><i class="o"></i>Plano original</span><span><i class="z"></i>Sem antecipar nada (só as parcelas)</span><span id="pl-iguais" class="text-dim"></span></div>
 </div>
 
 <div class="card mb-3">
@@ -122,7 +123,7 @@ if(!S.realized)S.realized={};
 {const dp=defParams(),cur=Array.isArray(S.params)?S.params:[];S.params=dp.map(p=>cur.find(x=>x&&x.id===p.id)||p)}
 // saldo informado = valor um mês antes da 1ª parcela (como no menu Consignados); traz para nov/2026 quando a 1ª parcela é depois de dez
 function loansFrom(){return DEF.map(d=>{const p=S.params.find(x=>x.id===d.id)||d;return{...d,bal:+p.bal/Math.pow(1+(+p.rate)/100,d.start-1),parc:+p.parc,rate:+p.rate}})}
-function simulate(useReal){
+function simulate(useReal,nada){
   const L=loansFrom();const by=Object.fromEntries(L.map(l=>[l.id,l]));
   // Com o crédito novo, o BB 2 é acompanhado parcela a parcela: ele é parcela em folha, mas as
   // antecipações liquidam as PRÓXIMAS parcelas dele antes do desconto, para a folha ficar abaixo de R$ 10 mil.
@@ -143,7 +144,7 @@ function simulate(useReal){
     const d=ym(t);const lump=(t>=2&&d.m===0?30000:0)+(t>=8&&d.m===6?20000:0);
     const catchv=add[t]||0;
     const b2free=0;
-    const planned=(t>=8?(+S.mensal||0):0)+freed+lump+catchv;
+    const planned=nada?0:(t>=8?(+S.mensal||0):0)+freed+lump+catchv;
     const r=useReal?S.realized[key(t)]:null;const inputv=r?Math.max(0,+r.antec||0):planned;
     if(r){const sf=planned-inputv;if(sf>0.5){if(S.catchup==='aporte'){let u=t+1;while(u<240){const e=ym(u);if((e.m===0||e.m===6)&&u>=2)break;u++}add[u]=(add[u]||0)+sf}else if(S.catchup==='6m'){for(let k=1;k<=6;k++)add[t+k]=(add[t+k]||0)+sf/6}}}
     let folha=0;const pays=[];
@@ -197,18 +198,18 @@ function render(){
   document.getElementById('months').innerHTML=html;
   document.getElementById('catch').value=S.catchup;document.getElementById('op97').checked=!!S.op97;document.getElementById('mensal').value=Math.round(+S.mensal);
   document.getElementById('params').innerHTML=S.params.map(p=>{const d=DEF.find(x=>x.id===p.id);return `<tr><td>${esc(d.name)}</td><td class="n"><input type="number" step="0.01" data-p="${p.id}" data-f="bal" value="${p.bal}" aria-label="Saldo ${esc(d.name)}"></td><td class="n"><input type="number" step="0.01" data-p="${p.id}" data-f="parc" value="${p.parc}" aria-label="Parcela ${esc(d.name)}"></td><td class="n"><input type="number" step="0.01" data-p="${p.id}" data-f="rate" value="${p.rate}" aria-label="Juros ${esc(d.name)}"></td></tr>`}).join('');
-  lastBase=base;lastProj=proj;draw();
+  lastBase=base;lastProj=proj;lastNada=simulate(false,true);draw();
 }
-let lastBase,lastProj;
+let lastBase,lastProj,lastNada;
 const svg=document.getElementById('chart');
 function draw(){if(!lastBase)return;const W=svg.clientWidth||800,H=svg.clientHeight||300;const pl=W<520?48:70,pr=12,pt=14,pb=34;
-  const n=Math.max(lastBase.rows.length,lastProj.rows.length)+1;const vmax=Math.max(lastBase.rows[0]?lastBase.rows[0].saldo:1,lastProj.rows[0]?lastProj.rows[0].saldo:1)*1.05;
+  const n=Math.max(lastBase.rows.length,lastProj.rows.length,lastNada.rows.length)+1;const vmax=Math.max(lastBase.rows[0]?lastBase.rows[0].saldo:1,lastProj.rows[0]?lastProj.rows[0].saldo:1)*1.05;
   const X=t=>pl+(t/n)*(W-pl-pr),Y=v=>pt+(1-v/vmax)*(H-pt-pb);
   const path=rows=>'M'+rows.map(r=>X(r.t).toFixed(1)+','+Y(r.saldo).toFixed(1)).join('L');
   let g='';for(let v=0;v<=vmax;v+=100000){g+=`<line x1="${pl}" x2="${W-pr}" y1="${Y(v)}" y2="${Y(v)}" stroke="var(--border)"/><text x="${pl-8}" y="${Y(v)+5}" font-size="13" text-anchor="end" fill="var(--text-faint)">${v/1000}k</text>`}
   for(let t=1;t<n;t++){const d=ym(t);if(d.m===0){g+=`<text x="${X(t)}" y="${H-10}" font-size="13" text-anchor="middle" fill="var(--text-faint)">${W<520?String(d.y).slice(2):d.y}</text><line x1="${X(t)}" x2="${X(t)}" y1="${H-pb}" y2="${H-pb+6}" stroke="var(--text-faint)"/>`}}
   const lr=lastReal();const mark=lr?`<circle cx="${X(lr)}" cy="${Y(lastProj.rows[lr-1].saldo)}" r="6" fill="var(--green)" stroke="var(--bg-card)" stroke-width="2"/>`:'';
-  svg.innerHTML=g+`<path class="p" d="${path(lastProj.rows)}" fill="none" stroke="var(--green)" stroke-width="5" stroke-linejoin="round" opacity=".85"/><path d="${path(lastBase.rows)}" fill="none" stroke="var(--gold)" stroke-width="2" stroke-dasharray="8 6"/>`+mark;
+  svg.innerHTML=g+`<path d="${path(lastNada.rows)}" fill="none" stroke="var(--red)" stroke-width="2" stroke-dasharray="2 5" stroke-linecap="round"/><path class="p" d="${path(lastProj.rows)}" fill="none" stroke="var(--green)" stroke-width="5" stroke-linejoin="round" opacity=".85"/><path d="${path(lastBase.rows)}" fill="none" stroke="var(--gold)" stroke-width="2" stroke-dasharray="8 6"/>`+mark;
   {const same=lastBase.rows.length===lastProj.rows.length&&lastBase.rows.every((r,i)=>Math.abs(r.saldo-lastProj.rows[i].saldo)<1);const e=document.getElementById('pl-iguais');if(e)e.textContent=same?'· por enquanto as duas linhas coincidem':''}
   svg.setAttribute('viewBox',`0 0 ${W} ${H}`)}
 const ro=new ResizeObserver(draw);ro.observe(svg);
