@@ -156,7 +156,7 @@ def ajustar():
         return jsonify({"ok": False, "error": str(e), "trace": traceback.format_exc()}), 500
 
 
-TIPOS_EXCLUSAO = {"income", "expense", "excedente", "parcelado"}
+TIPOS_EXCLUSAO = {"income", "expense", "excedente", "parcelado", "plano"}
 
 
 @cashflow_bp.route("/excluir-item", methods=["POST"])

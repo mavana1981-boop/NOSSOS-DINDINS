@@ -88,6 +88,7 @@
   <div class="card">
     <h3 style="margin-top:0">Premissas</h3>
     <label class="pl-row mb-2" for="mensal" style="font-size:.9rem">Antecipação mensal: R$ <input type="number" id="mensal" min="0" step="500" class="form-control" style="width:120px;display:inline-block"> a partir de <input type="month" id="desde" min="2026-12" class="form-control" style="width:auto;display:inline-block"></label>
+    <label class="form-check mb-2"><input type="checkbox" id="espelhar"> Espelhar no Fluxo de Caixa (parcelas de cada empréstimo, crédito novo e antecipações do plano)</label>
     <label class="form-check mb-2"><input type="checkbox" id="op97"> Contratei o crédito novo de R$ 97 mil (120x R$ 1.820) e liquidei 12 parcelas do BB 2 e o resto no fim dele</label>
     <details><summary style="cursor:pointer;font-weight:600">Saldos, parcelas e taxas de partida</summary>
       <div class="pl-scroll"><table class="pl-tbl"><thead><tr><th>Empréstimo</th><th class="n">Saldo p/ quitar</th><th class="n">Parcela</th><th class="n">Juros % a.m.</th></tr></thead><tbody id="params"></tbody></table></div>
@@ -118,7 +119,7 @@ const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;'
 let D={};try{D=JSON.parse(document.getElementById('pl-dados').textContent)}catch(e){}
 const SUG=D.sugestao||{};
 const defParams=()=>DEF.map(l=>SUG[l.id]?{...SUG[l.id]}:{id:l.id,bal:l.bal,parc:l.parc,rate:l.rate});
-let S=Object.assign({v:1,catchup:'aporte',op97:true,mensal:3000,desde:'2027-01',realized:{},params:null},D.estado||{});if(!(+S.mensal>=0))S.mensal=3000;if(!/^\d{4}-\d{2}$/.test(S.desde||''))S.desde='2027-01';
+let S=Object.assign({v:1,catchup:'aporte',op97:true,mensal:3000,desde:'2027-01',espelhar:true,realized:{},params:null},D.estado||{});if(!(+S.mensal>=0))S.mensal=3000;if(!/^\d{4}-\d{2}$/.test(S.desde||''))S.desde='2027-01';
 if(!S.realized)S.realized={};
 {const dp=defParams(),cur=Array.isArray(S.params)?S.params:[];S.params=dp.map(p=>cur.find(x=>x&&x.id===p.id)||p)}
 // saldo informado = valor um mês antes da 1ª parcela (como no menu Consignados); traz para nov/2026 quando a 1ª parcela é depois de dez
@@ -148,7 +149,7 @@ function simulate(useReal,nada){
     const r=useReal?S.realized[key(t)]:null;const inputv=r?Math.max(0,+r.antec||0):planned;
     if(r){const sf=planned-inputv;if(sf>0.5){if(S.catchup==='aporte'){let u=t+1;while(u<240){const e=ym(u);if((e.m===0||e.m===6)&&u>=2)break;u++}add[u]=(add[u]||0)+sf}else if(S.catchup==='6m'){for(let k=1;k<=6;k++)add[t+k]=(add[t+k]||0)+sf/6}}}
     let folha=0;const pays=[];
-    for(const l of L){if(end[l.id]||l.inst)continue;l.bal*=1+l.rate/100;if(t>=l.start){const pay=Math.min(l.parc,l.bal);l.bal-=pay;folha+=pay;if(pay>0.5)pays.push([l.name,pay])}}
+    for(const l of L){if(end[l.id]||l.inst)continue;l.bal*=1+l.rate/100;if(t>=l.start){const pay=Math.min(l.parc,l.bal);l.bal-=pay;folha+=pay;if(pay>0.5)pays.push([l.name,pay,l.id])}}
     const b2on=!!(B2&&!end.bb2);let pool=inputv;const dest=[];const sav={};
     for(const id of order){const l=by[id];if(end[id]||pool<=0.01)continue;
       if(l.inst){const md=(r&&r.modo)||'primeiras';let fp=md==='ultimas'?0:md==='metade'?pool/2:pool;let ep=pool-fp;
@@ -159,7 +160,7 @@ function simulate(useReal,nada){
           if(ep>=c){ep-=c;sp2+=c;cnt2+=B2.f[u];B2.f[u]=0}else{const x=ep/unit;B2.f[u]-=x;cnt2+=x;sp2+=ep;ep=0}}
         if(sp2>0.5){dest.push({name:l.name,u:sp2,n:cnt2});sav.bb2=(sav.bb2||0)+cnt2*B2.P-sp2}pool=ep;}
       else{const u=Math.min(pool,l.bal);if(u>0.5){const nb=nrem(l,t);l.bal-=u;pool-=u;const ne=Math.max(0,nb-nrem(l,t));dest.push({name:l.name,u,n:ne});sav[id]=(sav[id]||0)+Math.max(0,ne*l.parc-u)}}}
-    if(B2&&!end.bb2&&B2.f[t]>0){const c=B2.P*B2.f[t];B2.f[t]=0;folha+=c;pays.unshift(['BB 2',c])}
+    if(B2&&!end.bb2&&B2.f[t]>0){const c=B2.P*B2.f[t];B2.f[t]=0;folha+=c;pays.unshift(['BB 2',c,'bb2'])}
     const quit=[];for(const l of L){const done=l.inst?b2left(t)<=0.0001:l.bal<=0.01;if(!end[l.id]&&done){end[l.id]=t;freed+=l.inst?0:l.parc;quit.push(l.name)}}
     const used=inputv-pool;total+=folha+used;
     const rem=Object.fromEntries(L.map(l=>[l.id,end[l.id]?0:Math.max(0,remOf(l,t))]));
@@ -196,7 +197,7 @@ function render(){
     html+=`<tr class="${cls}"><td class="mes" data-l="Mês">${ym(r.t).y>=2027?`<span class="text-dim" style="font-variant-numeric:tabular-nums">${(ym(r.t).y-2027)*12+ym(r.t).m+1}.</span> `:''}<b>${lab(r.t)}</b></td><td class="n${r.folha>10000.5?' late':''}" data-l="Soma das parcelas em folha"><span class="tip" tabindex="0" aria-label="${esc(r.pays.map(p=>p[0]+': '+brl(p[1])).join(' · '))}" data-tip="${esc(r.pays.map(p=>p[0]+': '+brl(p[1])).join('\n'))}"><b>${brl(r.folha)}</b></span></td><td class="n" data-l="Antecipação planejada">${brl(r.planned)}${tags}</td><td class="mini wide" data-l="Liquida o quê">${dest}${q}</td><td class="mini" data-l="Prestações que faltam" style="white-space:nowrap">${proj.L.filter(l=>r.rem[l.id]>0).map(l=>esc(SHORT[l.id]||l.name)+' <b>'+r.rem[l.id]+'</b>').join('<br>')||'<b class="early">nenhuma</b>'}</td><td class="n" data-l="Total do mês"><b>${brl(r.folha+(r.real?r.inputv:r.planned))}</b></td>${inp}</tr>`;
   }
   document.getElementById('months').innerHTML=html;
-  document.getElementById('catch').value=S.catchup;document.getElementById('op97').checked=!!S.op97;document.getElementById('mensal').value=Math.round(+S.mensal);document.getElementById('desde').value=S.desde;
+  document.getElementById('catch').value=S.catchup;document.getElementById('op97').checked=!!S.op97;document.getElementById('espelhar').checked=S.espelhar!==false;document.getElementById('mensal').value=Math.round(+S.mensal);document.getElementById('desde').value=S.desde;
   document.getElementById('params').innerHTML=S.params.map(p=>{const d=DEF.find(x=>x.id===p.id);return `<tr><td>${esc(d.name)}</td><td class="n"><input type="number" step="0.01" data-p="${p.id}" data-f="bal" value="${p.bal}" aria-label="Saldo ${esc(d.name)}"></td><td class="n"><input type="number" step="0.01" data-p="${p.id}" data-f="parc" value="${p.parc}" aria-label="Parcela ${esc(d.name)}"></td><td class="n"><input type="number" step="0.01" data-p="${p.id}" data-f="rate" value="${p.rate}" aria-label="Juros ${esc(d.name)}"></td></tr>`}).join('');
   lastBase=base;lastProj=proj;lastNada=simulate(false,true);draw();
 }
@@ -214,7 +215,8 @@ function draw(){if(!lastBase)return;const W=svg.clientWidth||800,H=svg.clientHei
   svg.setAttribute('viewBox',`0 0 ${W} ${H}`)}
 const ro=new ResizeObserver(draw);ro.observe(svg);
 let timer=null;const saveEl=document.getElementById('save');
-function persist(){render();saveEl.textContent='Salvando…';clearTimeout(timer);timer=setTimeout(async()=>{
+function cronoDe(p){const o={};for(const r of p.rows){const parc={};for(const x of r.pays){if(x[2])parc[x[2]]=Math.round(x[1]*100)/100}o[key(r.t)]={parcelas:parc,antec:Math.round((r.real?r.inputv:r.planned)*100)/100}}return o}
+function persist(){render();S.cronograma=cronoDe(lastProj);saveEl.textContent='Salvando…';clearTimeout(timer);timer=setTimeout(async()=>{
   try{const r=await fetch(D.salvar,{method:'POST',headers:{'Content-Type':'application/json'},credentials:'same-origin',body:JSON.stringify(S)});
     saveEl.textContent=r.ok?'Salvo':'Não foi possível salvar ('+r.status+')'}catch(e){saveEl.textContent='Sem conexão: não salvou'}},700)}
 document.addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;
@@ -232,6 +234,8 @@ document.getElementById('op97').addEventListener('change',e=>{S.op97=e.target.ch
 document.getElementById('desde').addEventListener('change',e=>{if(/^\d{4}-\d{2}$/.test(e.target.value)){S.desde=e.target.value;persist()}});
 document.getElementById('mensal').addEventListener('change',e=>{const v=+e.target.value;S.mensal=isFinite(v)&&v>=0?v:3000;persist()});
 render();
+document.getElementById('espelhar').addEventListener('change',e=>{S.espelhar=e.target.checked;persist()});
+{const c=cronoDe(lastProj);const old=(D.estado||{}).cronograma;if(JSON.stringify(c)!==JSON.stringify(old||null)){S.cronograma=c;persist()}}
 }
 </script>
 {% endblock %}

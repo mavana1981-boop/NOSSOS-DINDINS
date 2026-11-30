@@ -307,16 +307,8 @@ def _sugestao_plano(user_id):
     except Exception:
         return out
     for x in lst:
-        n = (x.get("nome") or "").lower()
-        if "funpresp" in n:
-            pid = "fun"
-        elif "bb 3" in n or "bb3" in n:
-            pid = "bb3"
-        elif "bb 2" in n or "bb2" in n:
-            pid = "bb2"
-        elif "bb" in n.split() or n.strip().endswith(" bb"):
-            pid = "bb"
-        else:
+        pid = cg.plano_id_do_nome(x.get("nome"))
+        if not pid:
             continue
         if pid in out or not x.get("saldo_hoje"):
             continue
@@ -341,6 +333,29 @@ def plano_liquidacao():
                        ensure_ascii=False).replace("</", "<\\/")
     return render_template("planejamento/plano_liquidacao.html", dados=dados,
                            atualizado=p.updated_at if p else None)
+
+
+def _cronograma_plano(cr):
+    """{YYYY-MM: {parcelas: {id: valor}, antec: valor}} vindo da tela (validado)."""
+    out = {}
+    if not isinstance(cr, dict):
+        return out
+    for k, v in list(cr.items())[:400]:
+        if not (isinstance(k, str) and len(k) == 7 and k[4] == "-" and isinstance(v, dict)):
+            continue
+        parc = {}
+        for pid, val in (v.get("parcelas") or {}).items():
+            if pid in _PLANO_IDS + ("novo",):
+                try:
+                    parc[pid] = round(max(0.0, float(val)), 2)
+                except (TypeError, ValueError):
+                    pass
+        try:
+            antec = round(max(0.0, float(v.get("antec") or 0)), 2)
+        except (TypeError, ValueError):
+            antec = 0.0
+        out[k] = {"parcelas": parc, "antec": antec}
+    return out
 
 
 def _mensal_plano(v):
@@ -381,7 +396,9 @@ def plano_liquidacao_salvar():
               "op97": bool(o.get("op97", True)), "realized": realized,
               "mensal": _mensal_plano(o.get("mensal")),
               "desde": o.get("desde") if isinstance(o.get("desde"), str) and len(o.get("desde")) == 7 and o.get("desde")[4] == "-" else "2027-01",
-              "params": params or None}
+              "params": params or None,
+              "espelhar": bool(o.get("espelhar", True)),
+              "cronograma": _cronograma_plano(o.get("cronograma"))}
     p = PlanoLiquidacao.query.filter_by(user_id=current_user.id).first()
     if not p:
         p = PlanoLiquidacao(user_id=current_user.id)

@@ -120,3 +120,40 @@ def dados_painel(user_id, hoje=None):
             "json": json.dumps({"emprestimos": [x for x in com_prazo if x["futuras"]],
                                 "hoje": hoje_ym, "eventuais": eventuais},
                                ensure_ascii=False).replace("</", "<\\/")}
+
+
+# ── Plano de liquidação ↔ empréstimos lançados em Gastos ──
+def plano_id_do_nome(nome):
+    """bb2 / bb / bb3 / fun a partir da descrição do gasto (mesma regra do Plano de liquidação)."""
+    n = (nome or "").lower()
+    if "funpresp" in n:
+        return "fun"
+    if "bb 3" in n or "bb3" in n:
+        return "bb3"
+    if "bb 2" in n or "bb2" in n:
+        return "bb2"
+    if "bb" in n.split() or n.strip().endswith(" bb"):
+        return "bb"
+    return None
+
+
+def plano_espelho(user_id):
+    """
+    Cronograma salvo do Plano de liquidação para espelhar no Fluxo de Caixa.
+    Retorna None se não houver plano ou se o espelho estiver desligado; senão
+    {"meses": {"YYYY-MM": {"parcelas": {id: valor}, "antec": valor}}, "ini": "YYYY-MM", "fim": "YYYY-MM"}.
+    """
+    import json as _json
+    from app.models import PlanoLiquidacao
+    try:
+        p = PlanoLiquidacao.query.filter_by(user_id=user_id).first()
+        est = _json.loads(p.estado) if p and p.estado else {}
+    except Exception:
+        return None
+    if not est.get("espelhar", True):
+        return None
+    cr = est.get("cronograma") or {}
+    if not isinstance(cr, dict) or not cr:
+        return None
+    ks = sorted(cr)
+    return {"meses": cr, "ini": ks[0], "fim": ks[-1], "op97": bool(est.get("op97", True))}
