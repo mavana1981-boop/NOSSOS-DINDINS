@@ -69,7 +69,7 @@
 
 <div class="card mb-3">
   <h3 style="margin-top:0">Empréstimos</h3>
-  <div class="pl-scroll"><table class="pl-tbl"><thead><tr><th>Empréstimo</th><th class="n">Parcela</th><th class="n">Juros a.m.</th><th class="n">Prestações que faltam</th><th class="n">Saldo após último mês marcado</th><th>Quitação no plano</th><th>Quitação projetada</th></tr></thead><tbody id="loans"></tbody></table></div>
+  <div class="pl-scroll"><table class="pl-tbl"><thead><tr><th>Empréstimo</th><th class="n">Parcela</th><th class="n">Juros a.m.</th><th class="n">Prestações que faltam</th><th class="n">Saldo após último mês marcado</th><th class="n">Economizado com antecipações</th><th>Quitação no plano</th><th>Quitação projetada</th></tr></thead><tbody id="loans"></tbody></table></div>
 </div>
 
 <div class="card mb-3">
@@ -126,12 +126,13 @@ function simulate(useReal){
   const L=loansFrom();const by=Object.fromEntries(L.map(l=>[l.id,l]));
   // Com o crédito novo, o BB 2 é acompanhado parcela a parcela: ele é parcela em folha, mas as
   // antecipações liquidam as PRÓXIMAS parcelas dele antes do desconto, para a folha ficar abaixo de R$ 10 mil.
-  let B2=null;
+  let B2=null;let sav0=0;
   if(S.op97){L.push({...NOVO});by.novo=L[L.length-1];const b=by.bb2;const r=b.rate/100;
     const n=Math.max(1,Math.round(-Math.log(1-b.bal*r/b.parc)/Math.log(1+r)));
     B2={l:b,P:b.parc,r,n,f:Array(n+1).fill(1)};B2.f[0]=0;b.inst=true;
     let m=97000;for(let u=1;u<=12&&u<=n;u++){const c=B2.P/Math.pow(1+r,u-1);m-=c;B2.f[u]=0}
-    for(let u=n;u>=1&&m>0.5;u--){if(!B2.f[u])continue;const c=B2.P*B2.f[u]/Math.pow(1+r,u-1);if(m>=c){m-=c;B2.f[u]=0}else{B2.f[u]-=m/(B2.P/Math.pow(1+r,u-1));m=0}}}
+    for(let u=n;u>=1&&m>0.5;u--){if(!B2.f[u])continue;const c=B2.P*B2.f[u]/Math.pow(1+r,u-1);if(m>=c){m-=c;B2.f[u]=0}else{B2.f[u]-=m/(B2.P/Math.pow(1+r,u-1));m=0}}
+    sav0=B2.P*(n-B2.f.reduce((a,v)=>a+v,0))-97000;}
   const b2left=t=>{let s=0;for(let u=t+1;u<=B2.n;u++)s+=B2.f[u];return s};
   const b2pv=t=>{let s=0;for(let u=t+1;u<=B2.n;u++)s+=B2.P*B2.f[u]/Math.pow(1+B2.r,u-t);return s};
   const remOf=(l,t)=>l.inst?Math.ceil(b2left(t)-0.02):Math.ceil(nrem(l,t)-0.02);
@@ -147,25 +148,25 @@ function simulate(useReal){
     if(r){const sf=planned-inputv;if(sf>0.5){if(S.catchup==='aporte'){let u=t+1;while(u<240){const e=ym(u);if((e.m===0||e.m===6)&&u>=2)break;u++}add[u]=(add[u]||0)+sf}else if(S.catchup==='6m'){for(let k=1;k<=6;k++)add[t+k]=(add[t+k]||0)+sf/6}}}
     let folha=0;const pays=[];
     for(const l of L){if(end[l.id]||l.inst)continue;l.bal*=1+l.rate/100;if(t>=l.start){const pay=Math.min(l.parc,l.bal);l.bal-=pay;folha+=pay;if(pay>0.5)pays.push([l.name,pay])}}
-    const b2on=!!(B2&&!end.bb2);let pool=inputv;const dest=[];
+    const b2on=!!(B2&&!end.bb2);let pool=inputv;const dest=[];const sav={};
     for(const id of order){const l=by[id];if(end[id]||pool<=0.01)continue;
       if(l.inst){const md=(r&&r.modo)||'primeiras';let fp=md==='ultimas'?0:md==='metade'?pool/2:pool;let ep=pool-fp;
         let u0=0,u1=0,cnt=0,spent=0;for(let u=t;u<=B2.n&&fp>0.5;u++){if(B2.f[u]<=0)continue;const unit=B2.P/Math.pow(1+B2.r,u-t);const c=unit*B2.f[u];
           if(fp>=c){fp-=c;spent+=c;cnt+=B2.f[u];B2.f[u]=0}else{const x=fp/unit;B2.f[u]-=x;cnt+=x;spent+=fp;fp=0}if(!u0)u0=u;u1=u}
-        if(spent>0.5)dest.push({name:l.name,u:spent,n:cnt,first:true,u0,u1});
+        if(spent>0.5){dest.push({name:l.name,u:spent,n:cnt,first:true,u0,u1});sav.bb2=(sav.bb2||0)+cnt*B2.P-spent}
         ep+=fp;let cnt2=0,sp2=0;for(let u=B2.n;u>=t&&ep>0.5;u--){if(B2.f[u]<=0)continue;const unit=B2.P/Math.pow(1+B2.r,u-t);const c=unit*B2.f[u];
           if(ep>=c){ep-=c;sp2+=c;cnt2+=B2.f[u];B2.f[u]=0}else{const x=ep/unit;B2.f[u]-=x;cnt2+=x;sp2+=ep;ep=0}}
-        if(sp2>0.5)dest.push({name:l.name,u:sp2,n:cnt2});pool=ep;}
-      else{const u=Math.min(pool,l.bal);if(u>0.5){const nb=nrem(l,t);l.bal-=u;pool-=u;dest.push({name:l.name,u,n:Math.max(0,nb-nrem(l,t))})}}}
+        if(sp2>0.5){dest.push({name:l.name,u:sp2,n:cnt2});sav.bb2=(sav.bb2||0)+cnt2*B2.P-sp2}pool=ep;}
+      else{const u=Math.min(pool,l.bal);if(u>0.5){const nb=nrem(l,t);l.bal-=u;pool-=u;const ne=Math.max(0,nb-nrem(l,t));dest.push({name:l.name,u,n:ne});sav[id]=(sav[id]||0)+Math.max(0,ne*l.parc-u)}}}
     if(B2&&!end.bb2&&B2.f[t]>0){const c=B2.P*B2.f[t];B2.f[t]=0;folha+=c;pays.unshift(['BB 2',c])}
     const quit=[];for(const l of L){const done=l.inst?b2left(t)<=0.0001:l.bal<=0.01;if(!end[l.id]&&done){end[l.id]=t;freed+=l.inst?0:l.parc;quit.push(l.name)}}
     const used=inputv-pool;total+=folha+used;
     const rem=Object.fromEntries(L.map(l=>[l.id,end[l.id]?0:Math.max(0,remOf(l,t))]));
     const bals=Object.fromEntries(L.map(l=>[l.id,end[l.id]?0:(l.inst?b2pv(t):Math.max(0,l.bal))]));
-    rows.push({b2on,pays,rem,t,folha,bb2:b2free,planned,inputv,catchv,lump,actual:used,real:!!r,short:r?planned-inputv:0,dest,quit,saldo:Object.values(bals).reduce((a,v)=>a+v,0),bals});
+    rows.push({sav,b2on,pays,rem,t,folha,bb2:b2free,planned,inputv,catchv,lump,actual:used,real:!!r,short:r?planned-inputv:0,dest,quit,saldo:Object.values(bals).reduce((a,v)=>a+v,0),bals});
     if(L.every(l=>end[l.id]))break;
   }
-  return{rem0,rows,end,total,L,pending:Object.entries(add).reduce((s,[t,v])=>+t>lastReal()?s+v:s,0)};
+  return{sav0,rem0,rows,end,total,L,pending:Object.entries(add).reduce((s,[t,v])=>+t>lastReal()?s+v:s,0)};
 }
 const SHORT={bb2:'BB 2',bb:'BB',bb3:'BB 3',fun:'Funpresp',novo:'Crédito novo'};
 function nrem(l,t){const r=l.rate/100;let B=Math.max(0,l.bal);if(B<=0.01)return 0;if(l.start>t+1)B*=Math.pow(1+r,l.start-t-1);const x=1-B*r/l.parc;return x<=0?999:-Math.log(x)/Math.log(1+r)}
@@ -183,8 +184,8 @@ function render(){
     [next?brl(next.planned):'—',next?`a antecipar em ${lab(next.t)}${next.bb2>0.5?', com a próxima do BB 2':''}`:'plano concluído']
   ].map(([b,s])=>`<div class="stat"><b>${esc(b)}</b><span>${esc(s)}</span></div>`).join('');
   const L=proj.L;const at=lr?proj.rows[lr-1].bals:null;
-  document.getElementById('loans').innerHTML=L.map(l=>{const ob=base.end[l.id],op=proj.end[l.id];const diff=op-ob;const cls=diff>0?'late':diff<0?'early':'';const p=S.params.find(x=>x.id===l.id);const parc=l.id==='novo'?1820:+p.parc;const rate=l.id==='novo'?1.60:+p.rate;const fr=lr?proj.rows[lr-1].rem[l.id]:proj.rem0[l.id];const brow=lr?base.rows[Math.min(lr,base.rows.length)-1]:null;const fb=brow?brow.rem[l.id]:base.rem0[l.id];
-    return `<tr><td><b>${esc(l.name)}</b></td><td class="n">${brl(parc)}</td><td class="n">${rate.toFixed(2).replace('.',',')}%</td><td class="n"><b>${fr}</b>${fb!==fr?` <span class="text-dim" style="font-size:.75rem">(plano: ${fb})</span>`:''}</td><td class="n">${at?brl(at[l.id]):'—'}</td><td>${lab(ob)}</td><td class="${cls}">${lab(op)}${diff?` (${diff>0?'+':''}${diff} ${Math.abs(diff)>1?'meses':'mês'})`:''}</td></tr>`}).join('');
+  document.getElementById('loans').innerHTML=L.map(l=>{const ob=base.end[l.id],op=proj.end[l.id];const diff=op-ob;const cls=diff>0?'late':diff<0?'early':'';const p=S.params.find(x=>x.id===l.id);const parc=l.id==='novo'?1820:+p.parc;const rate=l.id==='novo'?1.60:+p.rate;const fr=lr?proj.rows[lr-1].rem[l.id]:proj.rem0[l.id];const brow=lr?base.rows[Math.min(lr,base.rows.length)-1]:null;const fb=brow?brow.rem[l.id]:base.rem0[l.id];const s0=l.id==='bb2'?proj.sav0:0;const ecoR=s0+proj.rows.filter(x=>x.t<=lr).reduce((a,x)=>a+(x.sav[l.id]||0),0);const ecoT=s0+proj.rows.reduce((a,x)=>a+(x.sav[l.id]||0),0);
+    return `<tr><td><b>${esc(l.name)}</b></td><td class="n">${brl(parc)}</td><td class="n">${rate.toFixed(2).replace('.',',')}%</td><td class="n"><b>${fr}</b>${fb!==fr?` <span class="text-dim" style="font-size:.75rem">(plano: ${fb})</span>`:''}</td><td class="n">${at?brl(at[l.id]):'—'}</td><td class="n"><b class="early">${brl(ecoR)}</b><br><span class="text-dim" style="font-size:.72rem">até o fim: ${brl(ecoT)}</span></td><td>${lab(ob)}</td><td class="${cls}">${lab(op)}${diff?` (${diff>0?'+':''}${diff} ${Math.abs(diff)>1?'meses':'mês'})`:''}</td></tr>`}).join('');
   let html='',yr=null;
   for(const r of proj.rows){const y=ym(r.t).y;if(y!==yr){yr=y;html+=`<tr class="yr"><td colspan="7">${y}</td></tr>`}
     const k=key(r.t);const real=S.realized[k];const cls=r.real?(r.short>0.5?'short':'done'):(next&&r.t===next.t?'next':'');
