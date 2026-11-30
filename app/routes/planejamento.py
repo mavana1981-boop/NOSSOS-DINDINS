@@ -364,6 +364,8 @@ def plano_liquidacao_salvar():
         if isinstance(k, str) and len(k) == 7 and k[4] == "-" and isinstance(v, dict):
             try:
                 realized[k] = {"antec": max(0.0, round(float(v.get("antec") or 0), 2))}
+                if v.get("modo") in ("ultimas", "metade"):
+                    realized[k]["modo"] = v["modo"]
             except (TypeError, ValueError):
                 continue
     params = []
