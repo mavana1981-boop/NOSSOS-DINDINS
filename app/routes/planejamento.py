@@ -380,6 +380,7 @@ def plano_liquidacao_salvar():
               "catchup": o.get("catchup") if o.get("catchup") in ("aporte", "6m", "none") else "aporte",
               "op97": bool(o.get("op97", True)), "realized": realized,
               "mensal": _mensal_plano(o.get("mensal")),
+              "desde": o.get("desde") if isinstance(o.get("desde"), str) and len(o.get("desde")) == 7 and o.get("desde")[4] == "-" else "2027-01",
               "params": params or None}
     p = PlanoLiquidacao.query.filter_by(user_id=current_user.id).first()
     if not p:
