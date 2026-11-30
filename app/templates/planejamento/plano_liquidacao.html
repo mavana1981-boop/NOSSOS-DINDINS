@@ -79,7 +79,7 @@
       <select id="catch" class="form-control" style="width:auto"><option value="aporte">o próximo aporte (jan ou jul)</option><option value="6m">os próximos 6 meses, em partes iguais</option><option value="none">não repor, só recalcular</option></select>
       <span class="text-dim" id="save" style="font-size:.8rem"></span></span>
   </div>
-  <p class="text-dim" style="font-size:.8rem">“Soma das parcelas em folha” é o que o banco desconta no mês, sempre abaixo de R$ 10 mil. O BB 2 é parcela em folha, mas as antecipações dele vão nas <b>primeiras</b> (as próximas a vencer): assim ele já está pago quando chega o mês e não é descontado. Como o BB 2 deixa de ser descontado a partir de dez/2027, esses R$ 7.233 viram antecipação. Antecipação = esse valor do BB 2 + R$ 5 mil por mês a partir de jul/2027 + as parcelas dos empréstimos já quitados + os aportes de jan (R$ 30 mil) e jul (R$ 20 mil). No campo Realizado, informe tudo o que antecipou no mês. “Primeiras” = as próximas parcelas a vencer; “últimas” = as do fim do contrato (maior desconto, encurta o prazo).</p>
+  <p class="text-dim" style="font-size:.8rem">“Soma das parcelas em folha” é o que o banco desconta no mês, sempre abaixo de R$ 10 mil. O BB 2 é parcela em folha, mas as antecipações dele vão nas <b>primeiras</b> (as próximas a vencer): assim ele já está pago quando chega o mês e não é descontado. Antecipação = R$ 5 mil por mês a partir de jul/2027 + as parcelas dos empréstimos já quitados + os aportes de jan (R$ 30 mil) e jul (R$ 20 mil). No campo Realizado, informe tudo o que antecipou no mês. “Primeiras” = as próximas parcelas a vencer; “últimas” = as do fim do contrato (maior desconto, encurta o prazo).</p>
   <div class="pl-scroll"><table class="pl-tbl" id="tbl-carne"><thead><tr><th>Mês</th><th class="n">Soma das parcelas em folha</th><th class="n">Antecipação planejada</th><th>Liquida o quê</th><th>Prestações que faltam</th><th class="n">Total do mês</th><th class="n">Realizado</th></tr></thead><tbody id="months"></tbody></table></div>
 </div>
 
@@ -140,9 +140,8 @@ function simulate(useReal){
   for(let t=1;t<=240;t++){
     const d=ym(t);const lump=(t>=2&&d.m===0?30000:0)+(t>=8&&d.m===6?20000:0);
     const catchv=add[t]||0;
-    // de dez/2027 em diante a parcela do BB 2 deixa de ser descontada (já foi antecipada) e esse valor vira antecipação
-    const b2free=(B2&&!end.bb2&&t>=13)?B2.P:0;
-    const planned=(t>=8?5000:0)+freed+lump+catchv+b2free;
+    const b2free=0;
+    const planned=(t>=8?5000:0)+freed+lump+catchv;
     const r=useReal?S.realized[key(t)]:null;const inputv=r?Math.max(0,+r.antec||0):planned;
     if(r){const sf=planned-inputv;if(sf>0.5){if(S.catchup==='aporte'){let u=t+1;while(u<240){const e=ym(u);if((e.m===0||e.m===6)&&u>=2)break;u++}add[u]=(add[u]||0)+sf}else if(S.catchup==='6m'){for(let k=1;k<=6;k++)add[t+k]=(add[t+k]||0)+sf/6}}}
     let folha=0;const pays=[];
@@ -154,7 +153,7 @@ function simulate(useReal){
         if(spent>0.5)dest.push({name:l.name,u:spent,n:cnt,first:true,u0,u1});}
       else{const u=Math.min(pool,l.bal);if(u>0.5){const nb=nrem(l,t);l.bal-=u;pool-=u;dest.push({name:l.name,u,n:Math.max(0,nb-nrem(l,t))})}}}
     if(B2&&!end.bb2&&B2.f[t]>0){const c=B2.P*B2.f[t];B2.f[t]=0;folha+=c;pays.unshift(['BB 2',c])}
-    const quit=[];for(const l of L){const done=l.inst?b2left(t)<=0.0001:l.bal<=0.01;if(!end[l.id]&&done){end[l.id]=t;freed+=l.inst?B2.P:l.parc;quit.push(l.name)}}
+    const quit=[];for(const l of L){const done=l.inst?b2left(t)<=0.0001:l.bal<=0.01;if(!end[l.id]&&done){end[l.id]=t;freed+=l.inst?0:l.parc;quit.push(l.name)}}
     const used=inputv-pool;total+=folha+used;
     const rem=Object.fromEntries(L.map(l=>[l.id,end[l.id]?0:Math.max(0,remOf(l,t))]));
     const bals=Object.fromEntries(L.map(l=>[l.id,end[l.id]?0:(l.inst?b2pv(t):Math.max(0,l.bal))]));
