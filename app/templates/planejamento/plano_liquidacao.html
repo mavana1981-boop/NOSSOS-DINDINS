@@ -48,7 +48,7 @@
 
 <div class="card mb-3">
   <h3 style="margin-top:0">Empréstimos</h3>
-  <div class="pl-scroll"><table class="pl-tbl"><thead><tr><th>Empréstimo</th><th class="n">Parcela</th><th class="n">Juros a.m.</th><th class="n">Saldo após último mês marcado</th><th>Quitação no plano</th><th>Quitação projetada</th></tr></thead><tbody id="loans"></tbody></table></div>
+  <div class="pl-scroll"><table class="pl-tbl"><thead><tr><th>Empréstimo</th><th class="n">Parcela</th><th class="n">Juros a.m.</th><th class="n">Prestações que faltam</th><th class="n">Saldo após último mês marcado</th><th>Quitação no plano</th><th>Quitação projetada</th></tr></thead><tbody id="loans"></tbody></table></div>
 </div>
 
 <div class="card mb-3">
@@ -59,7 +59,7 @@
       <span class="text-dim" id="save" style="font-size:.8rem"></span></span>
   </div>
   <p class="text-dim" style="font-size:.8rem">Parcelas em folha são descontadas pelo banco; “Soma das parcelas” junta a folha e a parcela do BB 2 paga antes da folha. “Primeiras” = as próximas parcelas a vencer (abre folga no mês); “últimas” = as do fim do contrato (maior desconto, encurta o prazo). “BB 2 antes da folha” é a parcela do BB 2 que você liquida no app antes do desconto, para a folha ficar abaixo de R$ 10 mil. Antecipação = R$ 5 mil por mês a partir de jul/2027, mais as parcelas dos empréstimos já quitados, mais os aportes de jan (R$ 30 mil) e jul (R$ 20 mil).</p>
-  <div class="pl-scroll"><table class="pl-tbl"><thead><tr><th>Mês</th><th class="n">Parcelas em folha</th><th class="n">BB 2: próxima parcela, antes da folha</th><th class="n">Soma das parcelas</th><th class="n">Antecipação planejada</th><th>Liquida o quê</th><th class="n">Total do mês</th><th class="n">Realizado</th><th></th></tr></thead><tbody id="months"></tbody></table></div>
+  <div class="pl-scroll"><table class="pl-tbl"><thead><tr><th>Mês</th><th class="n">Parcelas em folha</th><th class="n">BB 2: próxima parcela, antes da folha</th><th class="n">Soma das parcelas</th><th class="n">Antecipação planejada</th><th>Liquida o quê</th><th>Prestações que faltam</th><th class="n">Total do mês</th><th class="n">Realizado</th><th></th></tr></thead><tbody id="months"></tbody></table></div>
 </div>
 
 <div class="grid grid-2 mb-3">
@@ -98,11 +98,12 @@ const defParams=()=>DEF.map(l=>SUG[l.id]?{...SUG[l.id]}:{id:l.id,bal:l.bal,parc:
 let S=Object.assign({v:1,catchup:'aporte',op97:true,realized:{},params:null},D.estado||{});
 if(!S.realized)S.realized={};
 {const dp=defParams(),cur=Array.isArray(S.params)?S.params:[];S.params=dp.map(p=>cur.find(x=>x&&x.id===p.id)||p)}
-function loansFrom(){return DEF.map(d=>{const p=S.params.find(x=>x.id===d.id)||d;return{...d,bal:+p.bal,parc:+p.parc,rate:+p.rate}})}
+// saldo informado = valor um mês antes da 1ª parcela (como no menu Consignados); traz para nov/2026 quando a 1ª parcela é depois de dez
+function loansFrom(){return DEF.map(d=>{const p=S.params.find(x=>x.id===d.id)||d;return{...d,bal:+p.bal/Math.pow(1+(+p.rate)/100,d.start-1),parc:+p.parc,rate:+p.rate}})}
 function simulate(useReal){
   const L=loansFrom();if(S.op97){L.push({...NOVO});const b=L.find(l=>l.id==='bb2');b.bal-=97000;b.start=13}
   const order=S.op97?['bb2','novo','bb3','bb','fun']:['bb2','bb3','bb','fun'];
-  const by=Object.fromEntries(L.map(l=>[l.id,l]));const add={};let freed=0;const rows=[];const end={};let total=0;
+  const by=Object.fromEntries(L.map(l=>[l.id,l]));const rem0=Object.fromEntries(L.map(l=>[l.id,Math.ceil(nrem(l,0)-0.02)]));const add={};let freed=0;const rows=[];const end={};let total=0;
   for(let t=1;t<=240;t++){
     const d=ym(t);const lump=(t>=2&&d.m===0?30000:0)+(t>=8&&d.m===6?20000:0);
     const catchv=add[t]||0;const planned=(t>=8?5000:0)+freed+lump+catchv;
@@ -114,11 +115,13 @@ function simulate(useReal){
     for(const id of order){const l=by[id];if(end[id]||pool<=0.01)continue;const u=Math.min(pool,l.bal);if(u>0.5){const nb=nrem(l,t);l.bal-=u;pool-=u;dest.push({name:l.name,u,n:Math.max(0,nb-nrem(l,t))})}}
     const quit=[];for(const l of L){if(!end[l.id]&&l.bal<=0.01){end[l.id]=t;freed+=l.parc;quit.push(l.name)}}
     const used=actual-pool;total+=folha+bb2+used;
-    rows.push({t,folha,bb2,planned,catchv,lump,actual:used,real:!!r,short:r?planned-actual:0,dest,quit,saldo:L.reduce((s,l)=>s+(end[l.id]?0:Math.max(0,l.bal)),0),bals:Object.fromEntries(L.map(l=>[l.id,end[l.id]?0:l.bal]))});
+    const rem=Object.fromEntries(L.map(l=>[l.id,end[l.id]?0:Math.max(0,Math.ceil(nrem(l,t)-0.02))]));
+    rows.push({rem,t,folha,bb2,planned,catchv,lump,actual:used,real:!!r,short:r?planned-actual:0,dest,quit,saldo:L.reduce((s,l)=>s+(end[l.id]?0:Math.max(0,l.bal)),0),bals:Object.fromEntries(L.map(l=>[l.id,end[l.id]?0:l.bal]))});
     if(L.every(l=>end[l.id]))break;
   }
-  return{rows,end,total,L,pending:Object.entries(add).reduce((s,[t,v])=>+t>lastReal()?s+v:s,0)};
+  return{rem0,rows,end,total,L,pending:Object.entries(add).reduce((s,[t,v])=>+t>lastReal()?s+v:s,0)};
 }
+const SHORT={bb2:'BB 2',bb:'BB',bb3:'BB 3',fun:'Funpresp',novo:'Crédito novo'};
 function nrem(l,t){const r=l.rate/100;let B=Math.max(0,l.bal);if(B<=0.01)return 0;if(l.start>t+1)B*=Math.pow(1+r,l.start-t-1);const x=1-B*r/l.parc;return x<=0?999:-Math.log(x)/Math.log(1+r)}
 function lastReal(){let m=0;for(let t=1;t<=240;t++)if(S.realized[key(t)])m=t;return m}
 function render(){
@@ -134,15 +137,15 @@ function render(){
     [next?brl(next.planned+next.bb2):'—',next?`a antecipar em ${lab(next.t)}${next.bb2>0?', com o BB 2':''}`:'plano concluído']
   ].map(([b,s])=>`<div class="stat"><b>${esc(b)}</b><span>${esc(s)}</span></div>`).join('');
   const L=proj.L;const at=lr?proj.rows[lr-1].bals:null;
-  document.getElementById('loans').innerHTML=L.map(l=>{const ob=base.end[l.id],op=proj.end[l.id];const diff=op-ob;const cls=diff>0?'late':diff<0?'early':'';const p=S.params.find(x=>x.id===l.id);const parc=l.id==='novo'?1820:+p.parc;const rate=l.id==='novo'?1.60:+p.rate;
-    return `<tr><td><b>${esc(l.name)}</b></td><td class="n">${brl(parc)}</td><td class="n">${rate.toFixed(2).replace('.',',')}%</td><td class="n">${at?brl(at[l.id]):'—'}</td><td>${lab(ob)}</td><td class="${cls}">${lab(op)}${diff?` (${diff>0?'+':''}${diff} ${Math.abs(diff)>1?'meses':'mês'})`:''}</td></tr>`}).join('');
+  document.getElementById('loans').innerHTML=L.map(l=>{const ob=base.end[l.id],op=proj.end[l.id];const diff=op-ob;const cls=diff>0?'late':diff<0?'early':'';const p=S.params.find(x=>x.id===l.id);const parc=l.id==='novo'?1820:+p.parc;const rate=l.id==='novo'?1.60:+p.rate;const fr=lr?proj.rows[lr-1].rem[l.id]:proj.rem0[l.id];const brow=lr?base.rows[Math.min(lr,base.rows.length)-1]:null;const fb=brow?brow.rem[l.id]:base.rem0[l.id];
+    return `<tr><td><b>${esc(l.name)}</b></td><td class="n">${brl(parc)}</td><td class="n">${rate.toFixed(2).replace('.',',')}%</td><td class="n"><b>${fr}</b>${fb!==fr?` <span class="text-dim" style="font-size:.75rem">(plano: ${fb})</span>`:''}</td><td class="n">${at?brl(at[l.id]):'—'}</td><td>${lab(ob)}</td><td class="${cls}">${lab(op)}${diff?` (${diff>0?'+':''}${diff} ${Math.abs(diff)>1?'meses':'mês'})`:''}</td></tr>`}).join('');
   let html='',yr=null;
-  for(const r of proj.rows){const y=ym(r.t).y;if(y!==yr){yr=y;html+=`<tr class="yr"><td colspan="9">${y}</td></tr>`}
+  for(const r of proj.rows){const y=ym(r.t).y;if(y!==yr){yr=y;html+=`<tr class="yr"><td colspan="10">${y}</td></tr>`}
     const k=key(r.t);const real=S.realized[k];const cls=r.real?(r.short>0.5?'short':'done'):(next&&r.t===next.t?'next':'');
     const tags=(r.t===1&&S.op97?`<span class="tag" style="background:var(--bg-elev);color:var(--text)">R$ 97 mil do crédito novo no BB 2</span>`:'')+(r.lump?`<span class="tag" style="background:var(--bg-elev);color:var(--text)">aporte ${brl(r.lump)}</span>`:'')+(r.catchv>0.5?`<span class="tag">+ ${brl(r.catchv)} reposição</span>`:'');
     const fmtn=n=>n>=0.95?(Math.round(n*10)/10).toLocaleString('pt-BR'):'parte de 1';const dest=(r.t===1&&S.op97?'<b>BB 2</b>: R$ 97 mil do crédito novo → 12 <b>primeiras</b> (dez/26 a nov/27) e o resto nas <b>últimas</b><br>':'')+(r.bb2>0.5&&S.op97&&r.t>=13?'<b>BB 2</b>: '+brl(r.bb2)+' na <b>primeira</b> (a do mês)<br>':'')+(r.dest.length?r.dest.map(x=>'<b>'+esc(x.name)+'</b>: '+brl(x.u)+' → ≈ '+fmtn(x.n)+' <b>últimas</b>').join('<br>'):(r.t===1?'':'—'));const q=r.quit.length?` <b class="early">${esc(r.quit.join(', '))} quitado</b>`:'';
     const inp=r.real?`<td class="n">${brl(+real.antec)}${r.short>0.5?`<br><span class="late" style="font-size:13px">faltou ${brl(r.short)}</span>`:''}</td><td><button class="ghost" data-undo="${k}">Desfazer</button></td>`:`<td class="n"><input type="number" min="0" step="100" id="in-${k}" value="${Math.round(r.planned)}" aria-label="Valor antecipado em ${lab(r.t)}"></td><td><button data-ok="${k}">Confirmar</button></td>`;
-    html+=`<tr class="${cls}"><td><b>${lab(r.t)}</b></td><td class="n">${brl(r.folha)}</td><td class="n">${r.bb2>0.5&&S.op97&&r.t>=13?brl(r.bb2):'—'}</td><td class="n"><b>${brl(r.folha+r.bb2)}</b></td><td class="n">${brl(r.planned)}${tags}</td><td style="font-size:.8rem;line-height:1.45">${dest}${q}</td><td class="n"><b>${brl(r.folha+r.bb2+(r.real?r.actual:r.planned))}</b></td>${inp}</tr>`;
+    html+=`<tr class="${cls}"><td><b>${lab(r.t)}</b></td><td class="n">${brl(r.folha)}</td><td class="n">${r.bb2>0.5&&S.op97&&r.t>=13?brl(r.bb2):'—'}</td><td class="n"><b>${brl(r.folha+r.bb2)}</b></td><td class="n">${brl(r.planned)}${tags}</td><td style="font-size:.8rem;line-height:1.45">${dest}${q}</td><td style="font-size:.78rem;line-height:1.45;white-space:nowrap">${proj.L.filter(l=>r.rem[l.id]>0).map(l=>esc(SHORT[l.id]||l.name)+' <b>'+r.rem[l.id]+'</b>').join('<br>')||'<b class="early">nenhuma</b>'}</td><td class="n"><b>${brl(r.folha+r.bb2+(r.real?r.actual:r.planned))}</b></td>${inp}</tr>`;
   }
   document.getElementById('months').innerHTML=html;
   document.getElementById('catch').value=S.catchup;document.getElementById('op97').checked=!!S.op97;
