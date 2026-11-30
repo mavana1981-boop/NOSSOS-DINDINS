@@ -7,7 +7,7 @@
   .pl-fig > svg { position:absolute; inset:0; width:100%; height:100%; }
   .pl-legend { display:flex; gap:18px; flex-wrap:wrap; font-size:.8rem; color:var(--text-dim); margin-top:8px; }
   .pl-legend i { display:inline-block; width:22px; height:3px; vertical-align:middle; margin-right:6px; background:var(--green); }
-  .pl-legend i.o { background:none; border-top:3px dashed var(--text-faint); height:0; }
+  .pl-legend i.o { background:none; border-top:2px dashed var(--gold); height:0; }
   .pl-tbl { width:100%; border-collapse:collapse; font-size:.88rem; }
   .pl-tbl th { text-align:left; font-size:.72rem; text-transform:uppercase; letter-spacing:.06em; color:var(--text-faint);
                border-bottom:1px solid var(--border-strong); padding:8px 10px; white-space:nowrap; }
@@ -64,7 +64,7 @@
 <div class="card mb-3">
   <h3 style="margin-top:0">Saldo devedor total</h3>
   <div class="pl-fig"><svg id="chart" role="img" aria-label="Saldo devedor total: plano original e projeção atual"></svg></div>
-  <div class="pl-legend"><span><i></i>Projeção com o que foi realizado</span><span><i class="o"></i>Plano original</span></div>
+  <div class="pl-legend"><span><i></i>Projeção com o que foi realizado</span><span><i class="o"></i>Plano original</span><span id="pl-iguais" class="text-dim"></span></div>
 </div>
 
 <div class="card mb-3">
@@ -208,7 +208,8 @@ function draw(){if(!lastBase)return;const W=svg.clientWidth||800,H=svg.clientHei
   let g='';for(let v=0;v<=vmax;v+=100000){g+=`<line x1="${pl}" x2="${W-pr}" y1="${Y(v)}" y2="${Y(v)}" stroke="var(--border)"/><text x="${pl-8}" y="${Y(v)+5}" font-size="13" text-anchor="end" fill="var(--text-faint)">${v/1000}k</text>`}
   for(let t=1;t<n;t++){const d=ym(t);if(d.m===0){g+=`<text x="${X(t)}" y="${H-10}" font-size="13" text-anchor="middle" fill="var(--text-faint)">${W<520?String(d.y).slice(2):d.y}</text><line x1="${X(t)}" x2="${X(t)}" y1="${H-pb}" y2="${H-pb+6}" stroke="var(--text-faint)"/>`}}
   const lr=lastReal();const mark=lr?`<circle cx="${X(lr)}" cy="${Y(lastProj.rows[lr-1].saldo)}" r="6" fill="var(--green)" stroke="var(--bg-card)" stroke-width="2"/>`:'';
-  svg.innerHTML=g+`<path d="${path(lastBase.rows)}" fill="none" stroke="var(--text-faint)" stroke-width="2.5" stroke-dasharray="7 6"/><path class="p" d="${path(lastProj.rows)}" fill="none" stroke="var(--green)" stroke-width="4" stroke-linejoin="round"/>`+mark;
+  svg.innerHTML=g+`<path class="p" d="${path(lastProj.rows)}" fill="none" stroke="var(--green)" stroke-width="5" stroke-linejoin="round" opacity=".85"/><path d="${path(lastBase.rows)}" fill="none" stroke="var(--gold)" stroke-width="2" stroke-dasharray="8 6"/>`+mark;
+  {const same=lastBase.rows.length===lastProj.rows.length&&lastBase.rows.every((r,i)=>Math.abs(r.saldo-lastProj.rows[i].saldo)<1);const e=document.getElementById('pl-iguais');if(e)e.textContent=same?'· por enquanto as duas linhas coincidem':''}
   svg.setAttribute('viewBox',`0 0 ${W} ${H}`)}
 const ro=new ResizeObserver(draw);ro.observe(svg);
 let timer=null;const saveEl=document.getElementById('save');
