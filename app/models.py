@@ -772,3 +772,18 @@ class FluxoExclusao(db.Model):
     descricao  = db.Column(db.String(250))
     created_at = db.Column(db.DateTime, default=datetime.utcnow)
     __table_args__ = (db.UniqueConstraint("user_id", "year", "month", "tipo", "ref"),)
+
+
+# ── Plano de liquidação dos consignados (acompanhamento mês a mês) ──
+class PlanoLiquidacao(db.Model):
+    """
+    Estado do acompanhamento do plano de liquidação (menu Planejamento → Plano de liquidação).
+    estado = JSON {v, catchup, op97, realized{YYYY-MM:{antec}}, params[{id,bal,parc,rate}]}.
+    O cronograma é recalculado no navegador a partir deste estado.
+    """
+    __tablename__ = "plano_liquidacao"
+    id         = db.Column(db.Integer, primary_key=True)
+    user_id    = db.Column(db.Integer, db.ForeignKey("users.id", ondelete="CASCADE"),
+                           nullable=False, unique=True)
+    estado     = db.Column(db.Text, nullable=False, default="{}")
+    updated_at = db.Column(db.DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
