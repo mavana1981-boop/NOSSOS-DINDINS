@@ -547,10 +547,28 @@ def get_yearly_cashflow(user_id, year):
         if exp2 and exp2.payer_id != user_id:
             debitos.append((exp2, sh))
 
+    # Plano de liquidação (Planejamento): espelha as parcelas e antecipações do cronograma
+    _plano = None
+    _plano_ids = {}
+    try:
+        from app import consignados as _cg
+        _plano = _cg.plano_espelho(user_id)
+        if _plano:
+            for _x in _cg.emprestimos(user_id):
+                _pid = _cg.plano_id_do_nome(_x.get("nome"))
+                if _pid and _pid not in _plano_ids.values():
+                    _plano_ids[_x["id"]] = _pid
+    except Exception:
+        _plano = None
+
     cumulative = 0.0
     result = []
 
     for m in range(1, 13):
+        _ym_pl = f"{year:04d}-{m:02d}"
+        _pl_mes = None
+        if _plano and _ym_pl >= _plano["ini"]:
+            _pl_mes = _plano["meses"].get(_ym_pl) or {"parcelas": {}, "antec": 0.0}
         income_recurring = 0.0
         income_eventual  = 0.0
         fixed_total      = 0.0
@@ -599,6 +617,12 @@ def get_yearly_cashflow(user_id, year):
                 continue
 
             v = float(valor)
+            _pl_tag = ""
+            if _pl_mes is not None and exp.id in _plano_ids:
+                v = float(_pl_mes["parcelas"].get(_plano_ids[exp.id], 0) or 0)
+                if v <= 0.5:
+                    continue   # parcela já liquidada/quitada no plano de liquidação
+                _pl_tag = " · plano"
             if exp.kind == "recorrente":
                 if exp.share_mode in ("integral", "split"):
                     from app.models import ExpenseShare as _ES2
@@ -616,7 +640,7 @@ def get_yearly_cashflow(user_id, year):
                     continue
                 fixed_total += v
                 fixed_items.append({
-                    "desc": exp.description + parc_fix,
+                    "desc": exp.description + parc_fix + _pl_tag,
                     "amount": round(float(v), 2),
                     "tipo": "expense", "ref": str(exp.id),
                 })
@@ -629,6 +653,19 @@ def get_yearly_cashflow(user_id, year):
                     "amount": round(float(v), 2),
                     "tipo": "expense", "ref": str(exp.id),
                 })
+
+        # Plano de liquidação: parcela do crédito novo e antecipações do mês
+        if _pl_mes is not None:
+            _v_novo = float(_pl_mes["parcelas"].get("novo", 0) or 0)
+            if _v_novo > 0.5 and not _excluido("plano", "novo", "fixed", "Crédito novo (plano de liquidação)", _v_novo):
+                fixed_total += _v_novo
+                fixed_items.append({"desc": "Crédito novo (plano de liquidação)", "amount": round(_v_novo, 2),
+                                    "tipo": "plano", "ref": "novo"})
+            _v_ant = float(_pl_mes.get("antec", 0) or 0)
+            if _v_ant > 0.5 and not _excluido("plano", "antec", "eventual", "Antecipação de empréstimos (plano de liquidação)", _v_ant):
+                eventual_total += _v_ant
+                eventual_items.append({"desc": "Antecipação de empréstimos (plano de liquidação)", "amount": round(_v_ant, 2),
+                                       "tipo": "plano", "ref": "antec"})
 
         # Gastos repassados ao usuário → gastos fixos no fluxo dele
         for exp3, share3 in debitos:
