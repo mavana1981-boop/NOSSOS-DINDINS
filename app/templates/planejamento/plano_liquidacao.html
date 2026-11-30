@@ -1,0 +1,182 @@
+{% extends "base.html" %}
+{% block title %}Plano de liquidação{% endblock %}
+{% block content %}
+{% include "planejamento/_estilo.html" %}
+<style>
+  .pl-fig { position:relative; min-height:300px; }
+  .pl-fig > svg { position:absolute; inset:0; width:100%; height:100%; }
+  .pl-legend { display:flex; gap:18px; flex-wrap:wrap; font-size:.8rem; color:var(--text-dim); margin-top:8px; }
+  .pl-legend i { display:inline-block; width:22px; height:3px; vertical-align:middle; margin-right:6px; background:var(--green); }
+  .pl-legend i.o { background:none; border-top:3px dashed var(--text-faint); height:0; }
+  .pl-tbl { width:100%; border-collapse:collapse; font-size:.88rem; }
+  .pl-tbl th { text-align:left; font-size:.72rem; text-transform:uppercase; letter-spacing:.06em; color:var(--text-faint);
+               border-bottom:1px solid var(--border-strong); padding:8px 10px; white-space:nowrap; }
+  .pl-tbl td { border-bottom:1px solid var(--border); padding:8px 10px; vertical-align:middle; }
+  .pl-tbl td.n, .pl-tbl th.n { text-align:right; white-space:nowrap; font-variant-numeric:tabular-nums; }
+  .pl-tbl tr.done td { background:rgba(126,166,107,.08); }
+  .pl-tbl tr.short td { background:rgba(196,101,74,.12); }
+  .pl-tbl tr.next td { background:var(--accent-glow); }
+  .pl-tbl tr.yr td { background:var(--bg-elev); color:var(--gold); font-weight:700; font-size:.8rem; padding:6px 10px; }
+  .pl-tbl input[type=number] { width:120px; padding:5px 8px; text-align:right; background:var(--bg-elev); color:var(--text);
+                               border:1px solid var(--border-strong); border-radius:var(--radius); }
+  .tag { display:inline-block; font-size:.68rem; padding:1px 7px; border-radius:999px; background:rgba(196,101,74,.18);
+         color:var(--red); margin-left:6px; white-space:nowrap; }
+  .late { color:var(--red); font-weight:600; } .early { color:var(--green); font-weight:600; }
+  .pl-scroll { overflow-x:auto; }
+  .pl-row { display:flex; gap:10px; flex-wrap:wrap; align-items:center; }
+  #kpis .stat b { display:block; font-size:1.5rem; font-weight:700; line-height:1.15; white-space:nowrap; }
+  #kpis .stat span { font-size:.78rem; color:var(--text-dim); }
+  #io { width:100%; min-height:110px; font:12px/1.4 ui-monospace,monospace; }
+  @media (max-width:800px){ #kpis { grid-template-columns:repeat(2,1fr) !important; } }
+</style>
+
+<div class="page-header">
+  <div class="page-title-wrap">
+    <h1 id="headline">📉 Plano de liquidação</h1>
+    <p>Marque cada mês o que você realmente antecipou. O que faltar é reposto no cronograma e as datas de quitação são recalculadas.</p>
+  </div>
+  <a class="btn btn-ghost" href="{{ url_for('planejamento.consignados') }}">Consignados →</a>
+</div>
+
+<div class="grid grid-4 mb-3" id="kpis"></div>
+
+<div class="card mb-3">
+  <h3 style="margin-top:0">Saldo devedor total</h3>
+  <div class="pl-fig"><svg id="chart" role="img" aria-label="Saldo devedor total: plano original e projeção atual"></svg></div>
+  <div class="pl-legend"><span><i></i>Projeção com o que foi realizado</span><span><i class="o"></i>Plano original</span></div>
+</div>
+
+<div class="card mb-3">
+  <h3 style="margin-top:0">Empréstimos</h3>
+  <div class="pl-scroll"><table class="pl-tbl"><thead><tr><th>Empréstimo</th><th class="n">Parcela</th><th class="n">Juros a.m.</th><th class="n">Saldo após último mês marcado</th><th>Quitação no plano</th><th>Quitação projetada</th></tr></thead><tbody id="loans"></tbody></table></div>
+</div>
+
+<div class="card mb-3">
+  <div class="flex-between mb-1" style="flex-wrap:wrap;gap:10px">
+    <h3 style="margin:0">Carnê mês a mês</h3>
+    <span class="pl-row"><label for="catch" class="text-dim" style="font-size:.85rem">Valor não realizado vai para</label>
+      <select id="catch" class="form-control" style="width:auto"><option value="aporte">o próximo aporte (jan ou jul)</option><option value="6m">os próximos 6 meses, em partes iguais</option><option value="none">não repor, só recalcular</option></select>
+      <span class="text-dim" id="save" style="font-size:.8rem"></span></span>
+  </div>
+  <p class="text-dim" style="font-size:.8rem">Parcelas em folha são descontadas pelo banco. “BB 2 antes da folha” é a parcela do BB 2 que você liquida no app antes do desconto, para a folha ficar abaixo de R$ 10 mil. Antecipação = R$ 5 mil por mês a partir de jul/2027, mais as parcelas dos empréstimos já quitados, mais os aportes de jan (R$ 30 mil) e jul (R$ 20 mil).</p>
+  <div class="pl-scroll"><table class="pl-tbl"><thead><tr><th>Mês</th><th class="n">Parcelas em folha</th><th class="n">BB 2 antes da folha</th><th class="n">Antecipação planejada</th><th>Vai para</th><th class="n">Realizado</th><th></th></tr></thead><tbody id="months"></tbody></table></div>
+</div>
+
+<div class="grid grid-2 mb-3">
+  <div class="card">
+    <h3 style="margin-top:0">Premissas</h3>
+    <label class="form-check mb-2"><input type="checkbox" id="op97"> Contratei o crédito novo de R$ 97 mil (120x R$ 1.820) e liquidei 12 parcelas do BB 2 e o resto no fim dele</label>
+    <details><summary style="cursor:pointer;font-weight:600">Saldos, parcelas e taxas de partida</summary>
+      <div class="pl-scroll"><table class="pl-tbl"><thead><tr><th>Empréstimo</th><th class="n">Saldo p/ quitar</th><th class="n">Parcela</th><th class="n">Juros % a.m.</th></tr></thead><tbody id="params"></tbody></table></div>
+      <p class="pl-row" style="margin-top:10px"><button class="btn btn-ghost btn-sm" id="saveParams">Aplicar e salvar</button><button class="btn btn-ghost btn-sm" id="fromApp">Usar os dados de hoje do menu Consignados</button></p>
+    </details>
+  </div>
+  <div class="card">
+    <h3 style="margin-top:0">Cópia dos dados</h3>
+    <p class="text-dim" style="font-size:.8rem">Tudo fica salvo no app{% if atualizado %} (última vez em {{ atualizado.strftime('%d/%m/%Y %H:%M') }} UTC){% endif %}. Para guardar uma cópia, copie o texto; para restaurar, cole e importe.</p>
+    <p class="pl-row"><button class="btn btn-ghost btn-sm" id="copy">Copiar dados</button><button class="btn btn-ghost btn-sm" id="import">Importar colado</button><button class="btn btn-ghost btn-sm" id="reset">Limpar marcações</button></p>
+    <textarea id="io" class="form-control" aria-label="Dados para copiar ou colar"></textarea>
+    <p class="text-dim" id="iomsg" style="font-size:.8rem"></p>
+  </div>
+</div>
+
+<script type="application/json" id="pl-dados">{{ dados|safe }}</script>
+<script>
+{
+
+const DEF=[{id:'bb2',name:'BB 2',bal:279476.20,parc:7233.16,rate:1.40,start:1},{id:'bb',name:'BB',bal:272345.02,parc:4846.44,rate:1.35,start:1},{id:'bb3',name:'BB 3',bal:139806.30,parc:2968,rate:1.53,start:2},{id:'fun',name:'Funpresp',bal:17040.36,parc:353.19,rate:1.24,start:1}];
+const NOVO={id:'novo',name:'Crédito novo',bal:97000,parc:1820,rate:1.5955,start:1};
+const MES=['jan','fev','mar','abr','mai','jun','jul','ago','set','out','nov','dez'];
+const ym=t=>{const i=11+(t-1);return{y:2026+Math.floor(i/12),m:i%12}};
+const key=t=>{const d=ym(t);return d.y+'-'+String(d.m+1).padStart(2,'0')};
+const lab=t=>{const d=ym(t);return MES[d.m]+'/'+d.y};
+const brl=v=>'R$ '+Math.round(v).toLocaleString('pt-BR');
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+let D={};try{D=JSON.parse(document.getElementById('pl-dados').textContent)}catch(e){}
+const SUG=D.sugestao||{};
+const defParams=()=>DEF.map(l=>SUG[l.id]?{...SUG[l.id]}:{id:l.id,bal:l.bal,parc:l.parc,rate:l.rate});
+let S=Object.assign({v:1,catchup:'aporte',op97:true,realized:{},params:null},D.estado||{});
+if(!S.realized)S.realized={};
+{const dp=defParams(),cur=Array.isArray(S.params)?S.params:[];S.params=dp.map(p=>cur.find(x=>x&&x.id===p.id)||p)}
+function loansFrom(){return DEF.map(d=>{const p=S.params.find(x=>x.id===d.id)||d;return{...d,bal:+p.bal,parc:+p.parc,rate:+p.rate}})}
+function simulate(useReal){
+  const L=loansFrom();if(S.op97){L.push({...NOVO});const b=L.find(l=>l.id==='bb2');b.bal-=97000;b.start=13}
+  const order=S.op97?['bb2','novo','bb3','bb','fun']:['bb2','bb3','bb','fun'];
+  const by=Object.fromEntries(L.map(l=>[l.id,l]));const add={};let freed=0;const rows=[];const end={};let total=0;
+  for(let t=1;t<=240;t++){
+    const d=ym(t);const lump=(t>=2&&d.m===0?30000:0)+(t>=8&&d.m===6?20000:0);
+    const catchv=add[t]||0;const planned=(t>=8?5000:0)+freed+lump+catchv;
+    const r=useReal?S.realized[key(t)]:null;const actual=r?Math.max(0,+r.antec||0):planned;
+    if(r){const sf=planned-actual;if(sf>0.5){if(S.catchup==='aporte'){let u=t+1;while(u<240){const e=ym(u);if((e.m===0||e.m===6)&&u>=2)break;u++}add[u]=(add[u]||0)+sf}else if(S.catchup==='6m'){for(let k=1;k<=6;k++)add[t+k]=(add[t+k]||0)+sf/6}}}
+    let folha=0,bb2=0;
+    for(const l of L){if(end[l.id])continue;l.bal*=1+l.rate/100;if(t>=l.start){const pay=Math.min(l.parc,l.bal);l.bal-=pay;if(l.id==='bb2')bb2+=pay;else folha+=pay}}
+    let pool=actual;const dest=[];
+    for(const id of order){const l=by[id];if(end[id]||pool<=0.01)continue;const u=Math.min(pool,l.bal);if(u>0.5){l.bal-=u;pool-=u;dest.push(l.name)}}
+    const quit=[];for(const l of L){if(!end[l.id]&&l.bal<=0.01){end[l.id]=t;freed+=l.parc;quit.push(l.name)}}
+    const used=actual-pool;total+=folha+bb2+used;
+    rows.push({t,folha,bb2,planned,catchv,lump,actual:used,real:!!r,short:r?planned-actual:0,dest,quit,saldo:L.reduce((s,l)=>s+(end[l.id]?0:Math.max(0,l.bal)),0),bals:Object.fromEntries(L.map(l=>[l.id,end[l.id]?0:l.bal]))});
+    if(L.every(l=>end[l.id]))break;
+  }
+  return{rows,end,total,L,pending:Object.entries(add).reduce((s,[t,v])=>+t>lastReal()?s+v:s,0)};
+}
+function lastReal(){let m=0;for(let t=1;t<=240;t++)if(S.realized[key(t)])m=t;return m}
+function render(){
+  const base=simulate(false),proj=simulate(true);const lr=lastReal();
+  const endAll=r=>Math.max(...Object.values(r.end));const eb=endAll(base),ep=endAll(proj);
+  const doneRows=proj.rows.filter(r=>r.real);const realSum=doneRows.reduce((s,r)=>s+r.actual,0);const planSum=doneRows.reduce((s,r)=>s+r.planned,0);
+  const next=proj.rows.find(r=>!r.real);const dm=ep-eb;
+  document.getElementById('headline').textContent=dm>0?`Livre dos consignados em ${lab(ep)}, ${dm} ${dm>1?'meses':'mês'} depois do plano`:dm<0?`Livre dos consignados em ${lab(ep)}, ${-dm} ${-dm>1?'meses':'mês'} antes do plano`:`Livre dos consignados em ${lab(ep)}, no prazo do plano`;
+  document.getElementById('kpis').innerHTML=[
+    [lab(ep),`fim projetado (plano: ${lab(eb)})`],
+    [brl(realSum),`antecipado em ${doneRows.length} ${doneRows.length===1?'mês marcado':'meses marcados'} (plano: ${brl(planSum)})`],
+    [brl(proj.pending),'a repor nos próximos meses'],
+    [next?brl(next.planned+next.bb2):'—',next?`a antecipar em ${lab(next.t)}${next.bb2>0?', com o BB 2':''}`:'plano concluído']
+  ].map(([b,s])=>`<div class="stat"><b>${esc(b)}</b><span>${esc(s)}</span></div>`).join('');
+  const L=proj.L;const at=lr?proj.rows[lr-1].bals:null;
+  document.getElementById('loans').innerHTML=L.map(l=>{const ob=base.end[l.id],op=proj.end[l.id];const diff=op-ob;const cls=diff>0?'late':diff<0?'early':'';const p=S.params.find(x=>x.id===l.id);const parc=l.id==='novo'?1820:+p.parc;const rate=l.id==='novo'?1.60:+p.rate;
+    return `<tr><td><b>${esc(l.name)}</b></td><td class="n">${brl(parc)}</td><td class="n">${rate.toFixed(2).replace('.',',')}%</td><td class="n">${at?brl(at[l.id]):'—'}</td><td>${lab(ob)}</td><td class="${cls}">${lab(op)}${diff?` (${diff>0?'+':''}${diff} ${Math.abs(diff)>1?'meses':'mês'})`:''}</td></tr>`}).join('');
+  let html='',yr=null;
+  for(const r of proj.rows){const y=ym(r.t).y;if(y!==yr){yr=y;html+=`<tr class="yr"><td colspan="7">${y}</td></tr>`}
+    const k=key(r.t);const real=S.realized[k];const cls=r.real?(r.short>0.5?'short':'done'):(next&&r.t===next.t?'next':'');
+    const tags=(r.t===1&&S.op97?`<span class="tag" style="background:var(--bg-elev);color:var(--text)">R$ 97 mil do crédito novo no BB 2</span>`:'')+(r.lump?`<span class="tag" style="background:var(--bg-elev);color:var(--text)">aporte ${brl(r.lump)}</span>`:'')+(r.catchv>0.5?`<span class="tag">+ ${brl(r.catchv)} reposição</span>`:'');
+    const dest=r.dest.length?esc(r.dest.join(' → ')):'—';const q=r.quit.length?` <b class="early">${esc(r.quit.join(', '))} quitado</b>`:'';
+    const inp=r.real?`<td class="n">${brl(+real.antec)}${r.short>0.5?`<br><span class="late" style="font-size:13px">faltou ${brl(r.short)}</span>`:''}</td><td><button class="ghost" data-undo="${k}">Desfazer</button></td>`:`<td class="n"><input type="number" min="0" step="100" id="in-${k}" value="${Math.round(r.planned)}" aria-label="Valor antecipado em ${lab(r.t)}"></td><td><button data-ok="${k}">Confirmar</button></td>`;
+    html+=`<tr class="${cls}"><td><b>${lab(r.t)}</b></td><td class="n">${brl(r.folha)}</td><td class="n">${r.bb2>0.5&&S.op97&&r.t>=13?brl(r.bb2):'—'}</td><td class="n">${brl(r.planned)}${tags}</td><td>${dest}${q}</td>${inp}</tr>`;
+  }
+  document.getElementById('months').innerHTML=html;
+  document.getElementById('catch').value=S.catchup;document.getElementById('op97').checked=!!S.op97;
+  document.getElementById('params').innerHTML=S.params.map(p=>{const d=DEF.find(x=>x.id===p.id);return `<tr><td>${esc(d.name)}</td><td class="n"><input type="number" step="0.01" data-p="${p.id}" data-f="bal" value="${p.bal}" aria-label="Saldo ${esc(d.name)}"></td><td class="n"><input type="number" step="0.01" data-p="${p.id}" data-f="parc" value="${p.parc}" aria-label="Parcela ${esc(d.name)}"></td><td class="n"><input type="number" step="0.01" data-p="${p.id}" data-f="rate" value="${p.rate}" aria-label="Juros ${esc(d.name)}"></td></tr>`}).join('');
+  lastBase=base;lastProj=proj;draw();
+}
+let lastBase,lastProj;
+const svg=document.getElementById('chart');
+function draw(){if(!lastBase)return;const W=svg.clientWidth||800,H=svg.clientHeight||300;const pl=W<520?48:70,pr=12,pt=14,pb=34;
+  const n=Math.max(lastBase.rows.length,lastProj.rows.length)+1;const vmax=Math.max(lastBase.rows[0]?lastBase.rows[0].saldo:1,lastProj.rows[0]?lastProj.rows[0].saldo:1)*1.05;
+  const X=t=>pl+(t/n)*(W-pl-pr),Y=v=>pt+(1-v/vmax)*(H-pt-pb);
+  const path=rows=>'M'+rows.map(r=>X(r.t).toFixed(1)+','+Y(r.saldo).toFixed(1)).join('L');
+  let g='';for(let v=0;v<=vmax;v+=100000){g+=`<line x1="${pl}" x2="${W-pr}" y1="${Y(v)}" y2="${Y(v)}" stroke="var(--border)"/><text x="${pl-8}" y="${Y(v)+5}" font-size="13" text-anchor="end" fill="var(--text-faint)">${v/1000}k</text>`}
+  for(let t=1;t<n;t++){const d=ym(t);if(d.m===0){g+=`<text x="${X(t)}" y="${H-10}" font-size="13" text-anchor="middle" fill="var(--text-faint)">${W<520?String(d.y).slice(2):d.y}</text><line x1="${X(t)}" x2="${X(t)}" y1="${H-pb}" y2="${H-pb+6}" stroke="var(--text-faint)"/>`}}
+  const lr=lastReal();const mark=lr?`<circle cx="${X(lr)}" cy="${Y(lastProj.rows[lr-1].saldo)}" r="6" fill="var(--green)" stroke="var(--bg-card)" stroke-width="2"/>`:'';
+  svg.innerHTML=g+`<path d="${path(lastBase.rows)}" fill="none" stroke="var(--text-faint)" stroke-width="2.5" stroke-dasharray="7 6"/><path class="p" d="${path(lastProj.rows)}" fill="none" stroke="var(--green)" stroke-width="4" stroke-linejoin="round"/>`+mark;
+  svg.setAttribute('viewBox',`0 0 ${W} ${H}`)}
+const ro=new ResizeObserver(draw);ro.observe(svg);
+let timer=null;const saveEl=document.getElementById('save');
+function persist(){render();saveEl.textContent='Salvando…';clearTimeout(timer);timer=setTimeout(async()=>{
+  try{const r=await fetch(D.salvar,{method:'POST',headers:{'Content-Type':'application/json'},credentials:'same-origin',body:JSON.stringify(S)});
+    saveEl.textContent=r.ok?'Salvo':'Não foi possível salvar ('+r.status+')'}catch(e){saveEl.textContent='Sem conexão: não salvou'}},700)}
+document.addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;
+  if(b.dataset.ok){const k=b.dataset.ok;const v=+document.getElementById('in-'+k).value;S.realized[k]={antec:isFinite(v)?Math.max(0,v):0};persist()}
+  else if(b.dataset.undo){delete S.realized[b.dataset.undo];persist()}
+  else if(b.id==='fromApp'){S.params=defParams();persist()}
+  else if(b.id==='saveParams'){for(const i of document.querySelectorAll('[data-p]')){const p=S.params.find(x=>x.id===i.dataset.p);const v=+i.value;if(p&&isFinite(v))p[i.dataset.f]=v}persist()}
+  else if(b.id==='copy'){const t=JSON.stringify(S);document.getElementById('io').value=t;navigator.clipboard&&navigator.clipboard.writeText(t).then(()=>iom('Dados copiados.'),()=>iom('Selecione o texto acima e copie.'))}
+  else if(b.id==='import'){try{const o=JSON.parse(document.getElementById('io').value);if(!o||typeof o.realized!=='object')throw 0;S={v:1,catchup:['aporte','6m','none'].includes(o.catchup)?o.catchup:'aporte',op97:!!o.op97,realized:o.realized,params:defParams().map(p=>(Array.isArray(o.params)?o.params:[]).find(x=>x&&x.id===p.id)||p)};persist();iom('Dados importados.')}catch(err){iom('Não reconheci esses dados.')}}
+  else if(b.id==='reset'){if(b.dataset.arm){S.realized={};delete b.dataset.arm;b.textContent='Limpar marcações';persist()}else{b.dataset.arm='1';b.textContent='Clique de novo para limpar'}}
+});
+function iom(t){document.getElementById('iomsg').textContent=t}
+document.getElementById('catch').addEventListener('change',e=>{S.catchup=e.target.value;persist()});
+document.getElementById('op97').addEventListener('change',e=>{S.op97=e.target.checked;persist()});
+render();
+}
+</script>
+{% endblock %}

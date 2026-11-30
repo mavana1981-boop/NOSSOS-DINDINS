@@ -292,3 +292,88 @@ def consignados_taxa():
     pia.sincronizar_dividas_de_gastos(current_user.id)
     flash(f"Taxa de {e.description} salva: {str(taxa).replace('.', ',')}% a.m.", "success")
     return redirect(url_for("planejamento.consignados") + f"#emp-{e.id}")
+
+
+# ── Plano de liquidação: acompanhamento da execução mês a mês ───────
+_PLANO_IDS = ("bb2", "bb", "bb3", "fun")
+
+
+def _sugestao_plano(user_id):
+    """Saldo para quitar hoje, parcela e taxa dos consignados do plano, lidos do menu Consignados."""
+    from app import consignados as cg
+    out = {}
+    try:
+        lst = cg.emprestimos(user_id)
+    except Exception:
+        return out
+    for x in lst:
+        n = (x.get("nome") or "").lower()
+        if "funpresp" in n:
+            pid = "fun"
+        elif "bb 3" in n or "bb3" in n:
+            pid = "bb3"
+        elif "bb 2" in n or "bb2" in n:
+            pid = "bb2"
+        elif "bb" in n.split() or n.strip().endswith(" bb"):
+            pid = "bb"
+        else:
+            continue
+        if pid in out or not x.get("saldo_hoje"):
+            continue
+        out[pid] = {"id": pid, "bal": round(float(x["saldo_hoje"]), 2),
+                    "parc": round(float(x["parcela"] or 0), 2), "rate": float(x["taxa"] or 0)}
+    return out
+
+
+@planejamento_bp.route("/plano-liquidacao")
+@login_required
+def plano_liquidacao():
+    import json
+    from app.models import PlanoLiquidacao
+    p = PlanoLiquidacao.query.filter_by(user_id=current_user.id).first()
+    try:
+        estado = json.loads(p.estado) if p and p.estado else {}
+    except Exception:
+        estado = {}
+    sug = _sugestao_plano(current_user.id)
+    dados = json.dumps({"estado": estado, "sugestao": sug,
+                        "salvar": url_for("planejamento.plano_liquidacao_salvar")},
+                       ensure_ascii=False).replace("</", "<\\/")
+    return render_template("planejamento/plano_liquidacao.html", dados=dados,
+                           atualizado=p.updated_at if p else None)
+
+
+@planejamento_bp.route("/plano-liquidacao/salvar", methods=["POST"])
+@login_required
+def plano_liquidacao_salvar():
+    import json
+    from app.models import PlanoLiquidacao
+    o = request.get_json(silent=True)
+    if not isinstance(o, dict) or not isinstance(o.get("realized", {}), dict):
+        return jsonify(ok=False, erro="dados inválidos"), 400
+    realized = {}
+    for k, v in (o.get("realized") or {}).items():
+        if isinstance(k, str) and len(k) == 7 and k[4] == "-" and isinstance(v, dict):
+            try:
+                realized[k] = {"antec": max(0.0, round(float(v.get("antec") or 0), 2))}
+            except (TypeError, ValueError):
+                continue
+    params = []
+    for it in o.get("params") or []:
+        if isinstance(it, dict) and it.get("id") in _PLANO_IDS:
+            try:
+                params.append({"id": it["id"], "bal": float(it["bal"]),
+                               "parc": float(it["parc"]), "rate": float(it["rate"])})
+            except (TypeError, ValueError, KeyError):
+                continue
+    estado = {"v": 1,
+              "catchup": o.get("catchup") if o.get("catchup") in ("aporte", "6m", "none") else "aporte",
+              "op97": bool(o.get("op97", True)), "realized": realized,
+              "params": params or None}
+    p = PlanoLiquidacao.query.filter_by(user_id=current_user.id).first()
+    if not p:
+        p = PlanoLiquidacao(user_id=current_user.id)
+        db.session.add(p)
+    p.estado = json.dumps(estado, ensure_ascii=False)
+    db.session.commit()
+    return jsonify(ok=True)
