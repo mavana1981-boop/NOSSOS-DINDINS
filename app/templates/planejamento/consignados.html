@@ -3,626 +3,268 @@
 {% block content %}
 {% include "planejamento/_estilo.html" %}
 <style>
-  .cg-chips { display:flex; gap:6px; flex-wrap:wrap; }
-  .cg-chip { border:1px solid var(--border-strong); background:transparent; color:var(--text-dim); border-radius:999px;
-             padding:4px 12px; font-size:.8rem; cursor:pointer; }
-  .cg-chip.on { background:var(--accent); border-color:var(--accent); color:#fff; }
-  .cg-tag { display:inline-block; font-size:.68rem; padding:1px 7px; border-radius:999px; background:rgba(201,168,104,.18);
+  .cg-tag { display:inline-block; font-size:.66rem; padding:1px 7px; border-radius:999px; background:rgba(201,168,104,.18);
             color:var(--gold); margin-left:6px; vertical-align:middle; text-transform:uppercase; letter-spacing:.05em; }
-  .cg-bar { height:6px; background:var(--bg-elev); border-radius:4px; overflow:hidden; margin-top:5px; min-width:90px; }
-  .cg-bar > i { display:block; height:100%; background:linear-gradient(90deg,var(--accent),var(--gold)); }
-  .cg-taxa { display:flex; gap:6px; align-items:center; }
-  .cg-taxa input { max-width:86px; padding:4px 8px; }
-  .cg-calc { font-size:.75rem; color:var(--text-faint); cursor:pointer; text-decoration:underline dotted; background:none; border:0; padding:0; }
-  .cg-calc-box { display:none; margin-top:6px; gap:6px; align-items:center; flex-wrap:wrap; font-size:.78rem; }
-  .cg-calc-box.on { display:flex; }
-  .cg-calc-box input { max-width:120px; padding:4px 8px; }
-  .cg-chart { width:100%; overflow-x:auto; }
-  .cg-legend { display:flex; gap:14px; flex-wrap:wrap; font-size:.78rem; color:var(--text-dim); margin-top:8px; }
-  .cg-legend span::before { content:""; display:inline-block; width:10px; height:10px; border-radius:2px; margin-right:5px;
-                            background:var(--c); vertical-align:-1px; }
-  .cg-sim-in { display:grid; grid-template-columns:repeat(auto-fit,minmax(200px,1fr)); gap:12px; align-items:end; }
-  .cg-ap-row { display:flex; gap:6px; margin-bottom:6px; }
-  .cg-ap-row input { padding:4px 8px; }
-  .cg-acao { font-size:.78rem; line-height:1.35; color:var(--text-dim); }
-  .cg-acao b { color:var(--text); font-weight:600; }
-  .tbl tr.cg-quit td { background:rgba(126,166,107,.08); }
-  .tbl tr.cg-hl td { background:rgba(217,119,87,.08); }
-  .cg-estrats { display:grid; grid-template-columns:repeat(auto-fit,minmax(175px,1fr)); gap:10px; }
-  .cg-estrat { border:1px solid var(--border-strong); border-radius:var(--radius); padding:10px 12px; cursor:pointer; display:block; }
-  .cg-estrat input { margin-right:6px; accent-color:var(--accent); }
-  .cg-estrat span { display:block; font-size:.76rem; color:var(--text-faint); margin-top:4px; line-height:1.35; }
-  .cg-estrat:has(input:checked) { border-color:var(--accent); background:var(--accent-glow); }
-  .cg-chip input { display:none; }
-  #tbl-comp th { white-space:normal; }
-  #tbl-acoes td.cg-acao { min-width:240px; }
-  #tbl-comp td:first-child { min-width:200px; }
-  #tbl-comp td .cg-tag { margin-left:4px; }
-  .cg-ok { color:var(--green); } .cg-warn { color:var(--gold); }
+  .cg-tag.ddc { background:rgba(126,166,107,.16); color:var(--green); }
+  .cg-tag.est { background:var(--bg-elev); color:var(--text-faint); }
+  .cg-emp { padding:0; overflow:hidden; }
+  .cg-emp > summary { list-style:none; cursor:pointer; padding:14px 18px; display:grid; gap:4px 18px; align-items:center;
+                      grid-template-columns:22px minmax(180px,1.6fr) repeat(4,minmax(110px,1fr)); }
+  .cg-emp > summary::-webkit-details-marker { display:none; }
+  .cg-emp > summary .seta { transition:transform .15s; color:var(--text-faint); }
+  .cg-emp[open] > summary .seta { transform:rotate(90deg); }
+  .cg-emp[open] > summary { border-bottom:1px solid var(--border); }
+  .cg-k { font-size:.68rem; text-transform:uppercase; letter-spacing:.06em; color:var(--text-faint); }
+  .cg-v { font-variant-numeric:tabular-nums; font-weight:600; }
+  .cg-v.sel { color:var(--accent); }
+  .cg-body { padding:12px 18px 16px; }
+  .cg-tools { display:flex; flex-wrap:wrap; gap:8px; align-items:center; margin-bottom:10px; font-size:.8rem; }
+  .cg-tools input { width:74px; padding:4px 8px; }
+  .cg-tools input.valor { width:110px; }
+  .cg-tools .sep { width:1px; height:22px; background:var(--border-strong); }
+  .cg-tbl { max-height:460px; overflow:auto; }
+  .cg-tbl table { width:100%; }
+  .cg-tbl thead th { position:sticky; top:0; background:var(--bg-card, var(--bg)); z-index:1; }
+  .cg-tbl td, .cg-tbl th { padding:6px 10px; }
+  .cg-tbl tr.on td { background:rgba(217,119,87,.10); }
+  .cg-tbl tbody tr { cursor:pointer; user-select:none; -webkit-user-select:none; }
+  .cg-tbl input[type=checkbox] { accent-color:var(--accent); width:16px; height:16px; cursor:pointer; }
+  .cg-tbl tfoot td { font-weight:600; border-top:1px solid var(--border-strong); position:sticky; bottom:0; background:var(--bg-card, var(--bg)); }
+  .cg-taxa { display:flex; gap:6px; align-items:center; flex-wrap:wrap; }
+  .cg-taxa input { max-width:90px; padding:4px 8px; }
+  .cg-resumo { position:sticky; bottom:0; z-index:5; margin-top:16px; border:1px solid var(--accent);
+               box-shadow:0 -6px 24px rgba(0,0,0,.25); }
+  .cg-resumo .grid-r { display:grid; grid-template-columns:repeat(auto-fit,minmax(150px,1fr)); gap:10px 18px; align-items:end; }
+  .cg-resumo .big { font-size:1.35rem; font-weight:700; color:var(--accent); font-variant-numeric:tabular-nums; }
+  .cg-resumo .por { font-size:.78rem; color:var(--text-dim); margin-top:8px; line-height:1.5; }
+  .cg-ok { color:var(--green); }
+  @media (max-width:760px) {
+    .cg-emp > summary { grid-template-columns:repeat(3,1fr); padding:12px 14px; }
+    .cg-emp > summary .seta { display:none; }
+    .cg-emp > summary .nome { grid-column:1 / -1; }
+    .cg-body { padding:10px 12px 14px; }
+    .cg-emp > summary .col-pc { display:none; }
+    .cg-tbl td, .cg-tbl th { padding:5px 6px; font-size:.8rem; }
+    .cg-resumo { padding:10px 14px; }
+    .cg-resumo .grid-r { grid-template-columns:1fr 1fr; gap:6px 12px; }
+    .cg-resumo .opt, .cg-resumo .por { display:none; }
+    .cg-resumo .big { font-size:1.15rem; }
+  }
 </style>
 
 <div class="page-header">
   <div class="page-title-wrap">
-    <h1>🏦 Consignados e empréstimos</h1>
-    <p>Todos os empréstimos lançados em <strong>Gastos</strong>: parcelas que faltam, saldo devedor pela taxa de cada um e
-      simulação de liquidação/antecipação mês a mês.</p>
+    <h1>🏦 Consignados</h1>
+    <p>Abra cada empréstimo para ver as parcelas em aberto, com valor, principal, juros e o valor para liquidar hoje.
+      Marque as parcelas que quer liquidar e veja quanto custa.</p>
   </div>
-  <a class="btn btn-ghost" href="{{ url_for('planejamento.dividas') }}">Dívidas →</a>
+  <a class="btn btn-ghost" href="{{ url_for('planejamento.plano_liquidacao') }}">Plano de liquidação →</a>
 </div>
 
-<div class="card mb-3">
+<details class="card mb-3">
+  <summary style="cursor:pointer;font-weight:600">Importar DDC do banco (PDF)</summary>
   <form method="POST" action="{{ url_for('planejamento.consignados_importar_ddc') }}" enctype="multipart/form-data"
-        class="flex-between" style="flex-wrap:wrap;gap:10px;">
-    <div>
-      <strong>Importar DDC do banco (PDF)</strong>
-      <p class="text-dim text-small mb-0">O Documento Descritivo de Crédito do BB traz o saldo para liquidação e o valor atualizado de cada parcela.
-        O app ajusta parcela, prazo e taxa do empréstimo e passa a calcular a liquidação como o banco: desconto pela taxa do contrato,
-        por meses + dias/30 até cada vencimento.</p>
-    </div>
-    <span><input type="file" name="ddc" accept="application/pdf" multiple class="form-control" style="width:auto;display:inline-block">
-      <button class="btn btn-primary btn-sm" type="submit">Importar</button></span>
+        style="display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-top:10px">
+    <p class="text-dim" style="font-size:.8rem;margin:0;flex:1 1 320px">O DDC do BB traz as parcelas em ser e o valor atualizado de cada uma.
+      Com ele o app usa os vencimentos e a taxa do contrato e calcula a liquidação como o banco (meses inteiros + dias/30 até cada vencimento).</p>
+    <input type="file" name="ddc" accept="application/pdf" multiple class="form-control" style="width:auto">
+    <input type="hidden" name="voltar" value="consignados">
+    <button class="btn btn-primary btn-sm" type="submit">Importar</button>
   </form>
-</div>
+</details>
 
-{% set k = d.kpi %}
-{% if not d.lista %}
+{% if not d.emprestimos %}
 <div class="card empty-state">
   <p>Nenhum empréstimo encontrado. Lance o empréstimo em <a href="{{ url_for('expenses.list_expenses') }}">Gastos</a>
-    como <strong>recorrente com número de parcelas</strong> e com “consignado” ou “empréstimo” na descrição.</p>
+    como <strong>recorrente com número de parcelas</strong> e com “consignado” ou “empréstimo” na descrição, ou importe o DDC.</p>
 </div>
 {% else %}
 
-<div class="grid grid-4 mb-3">
-  <div class="stat">
-    <div class="stat-label">Parcelas deste mês</div>
-    <div class="stat-value">{{ k.mensal|brl }}</div>
-    <div class="stat-foot">{{ k.mensal_consig|brl }} em consignados · {{ k.n }} empréstimo(s)</div>
-  </div>
-  <div class="stat">
-    <div class="stat-label">Falta pagar (soma das parcelas)</div>
-    <div class="stat-value">{{ k.nominal|brl }}</div>
-    <div class="stat-foot">do mês que vem em diante</div>
-  </div>
-  <div class="stat">
-    <div class="stat-label">Para quitar tudo hoje</div>
-    <div class="stat-value">{{ k.saldo|brl }}</div>
-    <div class="stat-foot">desconto dos juros: <strong class="cg-ok">{{ k.juros_a_vencer|brl }}</strong></div>
-  </div>
-  <div class="stat">
-    <div class="stat-label">Última parcela</div>
-    <div class="stat-value">{{ mes_br(k.fim) if k.fim else '—' }}</div>
-    <div class="stat-foot">sem antecipar nada</div>
-  </div>
-</div>
+<div class="grid grid-4 mb-3" id="kpis"></div>
 
-{% if k.sem_taxa %}
-<div class="alert alert-warning mb-3">
-  {{ k.sem_taxa }} empréstimo(s) sem taxa de juros. Sem a taxa o app não calcula desconto de quitação nem antecipação.
-  Informe a <strong>taxa de juros mensal do contrato</strong> (está no contrato/extrato do consignado), ou use
-  “calcular pelo valor liberado”.
-</div>
-{% endif %}
+<div id="lista"></div>
 
-<!-- Gráfico: comprometimento mensal -->
-<div class="card mb-3">
-  <div class="flex-between" style="flex-wrap:wrap;gap:10px;">
-    <h3 style="margin:0;">Parcelas por mês até o fim</h3>
-    <div class="cg-chips" id="filtro-chart">
-      <button class="cg-chip on" data-f="todos">Todos</button>
-      <button class="cg-chip" data-f="consig">Só consignados</button>
-    </div>
-  </div>
-  <p class="text-dim text-small mb-1">Quanto sai por mês em empréstimos e quando cada um termina. A linha tracejada mostra o resultado da simulação abaixo.</p>
-  <div class="cg-chart" id="chart"></div>
-  <div class="cg-legend" id="legend"></div>
-</div>
+<div class="card cg-resumo" id="resumo"></div>
 
-<!-- Tabela de empréstimos -->
-<div class="card mb-3">
-  <h3 style="margin-top:0;">Empréstimos</h3>
-  <div class="table-wrap"><table class="tbl">
-    <thead><tr>
-      <th>Empréstimo</th><th class="num">Parcela</th><th>Pagas</th><th class="num">Faltam</th><th>Termina</th>
-      <th>Juros % a.m.</th><th class="num">Quitar hoje</th><th class="num">Desconto</th>
-    </tr></thead>
-    <tbody>
-    {% for x in d.lista %}
-      <tr id="emp-{{ x.id }}" class="linha-emp" data-consig="{{ 1 if x.consignado else 0 }}">
-        <td>{{ x.nome }}{% if x.consignado %}<span class="cg-tag">consignado</span>{% endif %}
-          <br><span class="text-faint text-small">{{ x.categoria }}{% if x.total %} · {{ x.total }}x desde {{ mes_br(x.inicio) }}{% endif %}</span></td>
-        <td class="num">{{ x.parcela|brl }}</td>
-        <td>
-          {% if x.sem_prazo %}<span class="text-faint text-small">sem prazo</span>
-          {% else %}
-            <span class="text-small">{{ x.atual or x.pagas }}/{{ x.total }}{% if x.atual %} <span class="text-faint">(esta: {{ x.atual }}ª)</span>{% endif %}</span>
-            <div class="cg-bar"><i style="width:{{ ((x.atual or x.pagas) / x.total * 100)|round(0) }}%"></i></div>
-          {% endif %}
-        </td>
-        <td class="num">{{ x.futuras|length if not x.sem_prazo else '—' }}</td>
-        <td>{{ mes_br(x.fim) if x.fim else '—' }}</td>
-        <td>
-          <form class="cg-taxa" method="POST" action="{{ url_for('planejamento.consignados_taxa') }}">
-            <input type="hidden" name="expense_id" value="{{ x.id }}">
-            <input class="form-control" name="taxa" inputmode="decimal" placeholder="Ex.: 1,85"
-                   value="{{ ('%.2f'|format(x.taxa))|replace('.', ',') if x.taxa else '' }}">
-            <button class="btn btn-ghost btn-sm" type="submit">Salvar</button>
-          </form>
-          {% if not x.sem_prazo and x.total %}
-          <button type="button" class="cg-calc" data-calc="{{ x.id }}">calcular pelo valor liberado</button>
-          <div class="cg-calc-box" id="calc-{{ x.id }}" data-parcela="{{ x.parcela }}" data-n="{{ x.total }}">
-            <input class="form-control" placeholder="Valor liberado R$" inputmode="decimal">
-            <button type="button" class="btn btn-ghost btn-sm">Calcular</button>
-            <span class="text-faint"></span>
-          </div>
-          {% endif %}
-        </td>
-        <td class="num">{{ x.saldo_hoje|brl if x.saldo_hoje is not none else '—' }}
-          {% if x.ddc %}<br><span class="text-faint text-small" title="Contrato final {{ x.ddc.contrato_fim }} · CET {{ ('%.2f'|format(x.ddc.cet or 0))|replace('.', ',') }}% a.m.">regra do banco{% if x.ddc.pendente_mes %} · inclui a de {{ x.ddc.dia }}/{{ d.hoje[5:7] }}{% endif %}<br>
-          DDC de {{ x.ddc.posicao[8:10] }}/{{ x.ddc.posicao[5:7] }}: {{ x.ddc.saldo_banco|brl }}
-          <span class="cg-ok">(app {{ '±' if x.ddc.dif|abs < 1 else '' }}{{ x.ddc.dif|abs|brl }})</span></span>{% endif %}</td>
-        <td class="num {{ 'cg-ok' if x.taxa else 'text-faint' }}">
-          {% if x.nominal_restante is not none %}{{ (x.nominal_restante - x.saldo_hoje)|brl }}{% else %}—{% endif %}</td>
-      </tr>
-    {% endfor %}
-    </tbody>
-  </table></div>
-  <p class="text-faint text-small mt-2 mb-0">Nos empréstimos com DDC importado, “Quitar hoje” segue a regra do banco: cada parcela em ser
-    (inclusive a deste mês, se ainda não venceu) descontada pela taxa do contrato por meses inteiros + dias corridos/30 até o vencimento.
-    Nos demais, “Quitar hoje” = valor presente das parcelas que faltam (a deste mês já conta como paga),
-    descontados os juros pela taxa do contrato — é o desconto proporcional que o banco é obrigado a dar na quitação/antecipação.
-    O valor do boleto pode variar alguns reais por IOF/dias corridos. A taxa salva aqui também vale na tela Dívidas.</p>
-</div>
-
-<!-- Quitar em cada mês -->
-<div class="card mb-3">
-  <div class="flex-between" style="flex-wrap:wrap;gap:10px;">
-    <h3 style="margin:0;">Quanto custa quitar em cada mês</h3>
-    <select class="form-control" id="sel-quit" style="max-width:320px;">
-      <option value="todos">Todos os empréstimos (somados)</option>
-      <option value="consig">Só consignados (somados)</option>
-      {% for x in d.lista if not x.sem_prazo %}<option value="{{ x.id }}">{{ x.nome }}</option>{% endfor %}
-    </select>
-  </div>
-  <p class="text-dim text-small">Se você quitar no mês indicado (depois de pagar a parcela daquele mês), quanto precisa e quanto economiza em relação a pagar até o fim.</p>
-  <div class="table-wrap"><table class="tbl" id="tbl-quit">
-    <thead><tr><th>Quitar em</th><th class="num">Parcelas que somem</th><th class="num">Soma dessas parcelas</th>
-      <th class="num">Valor para quitar</th><th class="num">Economia</th><th class="num">Desconto</th></tr></thead>
-    <tbody></tbody>
-  </table></div>
-</div>
-
-<!-- Simulador: liquidação com um valor disponível hoje -->
-<div class="card mb-3">
-  <h3 style="margin-top:0;">Simular liquidação com um valor disponível hoje</h3>
-  <p class="text-dim text-small">Informe quanto você tem agora e o objetivo. O app diz quais parcelas liquidar hoje, quanto paga, o desconto
-    e como ficam as parcelas dos próximos meses.</p>
-  <div class="cg-sim-in">
-    <div class="form-group mb-0">
-      <label class="form-label">Valor disponível hoje (R$)</label>
-      <input class="form-control" id="s-valor" inputmode="decimal" placeholder="Ex.: 5.000,00">
-    </div>
-    <div class="form-group mb-0">
-      <label class="form-label">Quais empréstimos</label>
-      <select class="form-control" id="s-filtro">
-        <option value="todos">Todos</option>
-        <option value="consig">Só consignados</option>
-      </select>
-    </div>
-  </div>
-
-  <div class="mt-3">
-    <label class="form-label">Objetivo</label>
-    <div class="cg-estrats" id="s-estrat">
-      <label class="cg-estrat"><input type="radio" name="estrat" value="desconto" checked>
-        <b>Maior desconto</b><span>Liquida as parcelas mais distantes e de juros mais altos: cada real abate mais juros. O empréstimo termina antes, mas a parcela dos próximos meses não muda.</span></label>
-      <label class="cg-estrat"><input type="radio" name="estrat" value="fluxo">
-        <b>Maior fluxo de caixa</b><span>Liquida as parcelas dos próximos meses: some o desconto em folha/conta logo. Desconto menor.</span></label>
-      <label class="cg-estrat"><input type="radio" name="estrat" value="equilibrado">
-        <b>Equilibrado</b><span>Parte do valor busca o maior desconto e parte alivia as parcelas ao longo dos próximos 12 meses, sempre no mês mais pesado (não só nos primeiros).</span></label>
-      <label class="cg-estrat"><input type="radio" name="estrat" value="quitar">
-        <b>Quitar inteiros</b><span>Quita de uma vez o(s) empréstimo(s) de maior taxa que couberem no valor; o que sobrar vai para o maior desconto.</span></label>
-      <label class="cg-estrat"><input type="radio" name="estrat" value="escolher">
-        <b>Escolher empréstimo</b><span>Concentra todo o valor no empréstimo que você escolher. Se der para quitá-lo e sobrar, a sobra vai para os outros.</span></label>
-    </div>
-    <div class="mt-2" id="box-equilibrio" style="display:none;">
-      <label class="form-label">Peso: desconto × alívio no ano — <span id="s-peso-txt"></span></label>
-      <input type="range" id="s-peso" min="0" max="100" step="10" value="50" style="width:100%;max-width:420px;accent-color:var(--accent);">
-      <div class="text-faint text-small" style="max-width:420px;display:flex;justify-content:space-between;"><span>só desconto</span><span>só alívio no ano</span></div>
-    </div>
-    <div class="cg-sim-in mt-2" id="box-escolher" style="display:none;">
-      <div class="form-group mb-0">
-        <label class="form-label">Concentrar em</label>
-        <select class="form-control" id="s-alvo">
-          {% for x in d.lista if not x.sem_prazo and x.futuras %}<option value="{{ x.id }}">{{ x.nome }} — {{ ('%.2f'|format(x.taxa))|replace('.', ',') }}% a.m.</option>{% endfor %}
-        </select>
-      </div>
-      <div class="form-group mb-0">
-        <label class="form-label">Quais parcelas desse empréstimo</label>
-        <select class="form-control" id="s-alvo-ordem">
-          <option value="desconto">As últimas (maior desconto)</option>
-          <option value="fluxo">As próximas (libera caixa já)</option>
-        </select>
-      </div>
-    </div>
-  </div>
-
-  <div class="mt-3">
-    <label class="form-label">Permitem liquidar só parte de uma parcela</label>
-    <div class="cg-chips" id="s-parcial"></div>
-    <p class="text-faint text-small mb-0 mt-1">Nesses empréstimos o que sobrar do valor abate parte de uma parcela, em vez de ficar sem uso.</p>
-  </div>
-
-  <div class="grid grid-4 mt-3" id="s-kpis"></div>
-
-  <div class="table-wrap mt-3"><table class="tbl" id="tbl-comp">
-    <thead><tr><th>Objetivo (mesmo valor)</th><th class="num">Desconto</th><th class="num">Fim</th>
-      <th class="num">Parcelas mês que vem</th><th class="num">Caixa em 12 meses</th><th class="num">Sem uso</th></tr></thead>
-    <tbody></tbody>
-  </table></div>
-
-  <h4 class="mt-3 mb-1">O que liquidar hoje</h4>
-  <div class="table-wrap"><table class="tbl" id="tbl-acoes">
-    <thead><tr><th>Empréstimo</th><th>O que liquidar</th><th class="num">Parcelas restantes</th><th class="num">Saldo devedor</th>
-      <th class="num">Abatimento</th><th class="num">Paga hoje</th><th class="num">Desconto</th></tr></thead>
-    <tbody></tbody>
-  </table></div>
-
-  <h4 class="mt-3 mb-1">Como ficam as parcelas</h4>
-  <div class="table-wrap"><table class="tbl" id="tbl-sim">
-    <thead><tr><th>Mês</th><th class="num">Sem liquidar</th><th class="num">Depois de liquidar</th><th class="num">Fica no caixa</th><th>Empréstimos que somem no mês</th></tr></thead>
-    <tbody></tbody>
-  </table></div>
-  <p class="text-faint text-small mt-2 mb-0">Valor para liquidar = valor presente da parcela pela taxa do contrato (desconto proporcional obrigatório);
-    a parcela deste mês já conta como paga. O boleto do banco pode variar alguns reais por IOF/dias corridos.
-    Empréstimos sem taxa ficam de fora (sem juros não há desconto). Para o objetivo “fluxo de caixa”, confira se o banco deixa escolher
-    quais parcelas liquidar — alguns só abatem das últimas para as primeiras.</p>
-</div>
-{% endif %}
-
-<script id="cg-dados" type="application/json">{{ d.json|safe }}</script>
+<p class="text-faint text-small mt-2">
+  <strong>Valor para liquidar hoje</strong>: com DDC, cada parcela é descontada pela taxa do contrato por meses inteiros + dias corridos/30
+  até o vencimento (regra do BB, conferida no DDC); sem DDC, por meses inteiros a partir do mês que vem.
+  <strong>Principal</strong> e <strong>juros</strong> seguem a tabela Price na taxa do contrato: o principal de cada parcela é a parte que amortiza
+  o saldo devedor e os juros são o restante. O valor exato do boleto sai no banco e pode variar alguns centavos.
+</p>
+<script type="application/json" id="cg-dados">{{ dados_json|safe }}</script>
 <script>
 (function () {
-  const el = document.getElementById("cg-dados");
-  if (!el) return;
-  const D = JSON.parse(el.textContent);
-  const EMP = D.emprestimos.map(e => ({...e, i: (e.taxa || 0) / 100}));
+  const D = JSON.parse(document.getElementById("cg-dados").textContent);
+  const EMP = D.emprestimos;
+  const TAXA_URL = {{ url_for('planejamento.consignados_taxa')|tojson }};
+  const CSRF = (document.querySelector('meta[name="csrf-token"]') || {}).content || "";
   const NOMES = ["jan","fev","mar","abr","mai","jun","jul","ago","set","out","nov","dez"];
-  const mesBr = ym => NOMES[+ym.slice(5, 7) - 1] + "/" + ym.slice(0, 4);
-  const addMes = (ym, n) => { let t = +ym.slice(0,4) * 12 + (+ym.slice(5,7) - 1) + n; return `${Math.floor(t/12)}-${String(t%12+1).padStart(2,"0")}`; };
   const brl = v => (v || 0).toLocaleString("pt-BR", {style: "currency", currency: "BRL"});
-  const num = s => { s = String(s || "").replace(/[R$\s]/g, ""); if (s.includes(",")) s = s.replace(/\./g, "").replace(",", "."); const v = parseFloat(s); return isNaN(v) ? 0 : v; };
-  const pv = (P, i, n) => i > 0 ? P / Math.pow(1 + i, n) : P;
-  const esc = s => String(s).replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
-  const CORES = ["#d97757","#c9a868","#7ea66b","#6b8db5","#b07aa1","#5fa8a0","#c4654a","#9c8d6e","#8aa1c4","#a3b86b"];
-  EMP.forEach((e, k) => e.cor = CORES[k % CORES.length]);
-  const maxD = Math.max(0, ...EMP.flatMap(e => e.futuras.map(f => f.d)));
-  const MESES = Array.from({length: maxD}, (_, k) => addMes(D.hoje, k + 1));   // d = 1..maxD
+  const pct = v => (v || 0).toLocaleString("pt-BR", {minimumFractionDigits: 2, maximumFractionDigits: 2}) + "%";
+  const num = s => { s = String(s || "").replace(/[R$\s]/g, ""); if (s.includes(",") || /^\d{1,3}(\.\d{3})+$/.test(s)) s = s.replace(/\./g, "").replace(",", "."); const v = parseFloat(s); return isNaN(v) ? 0 : v; };
+  const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+  const venc = p => p.mes_apenas ? NOMES[+p.venc.slice(5,7)-1] + "/" + p.venc.slice(0,4)
+                                 : p.venc.slice(8,10) + "/" + p.venc.slice(5,7) + "/" + p.venc.slice(0,4);
+  const hojeBr = D.hoje.slice(8,10) + "/" + D.hoje.slice(5,7) + "/" + D.hoje.slice(0,4);
+  const soma = (arr, k) => arr.reduce((s, p) => s + (p[k] || 0), 0);
 
-  // ── Filtro da tabela / gráfico
-  let filtroChart = "todos";
-  document.querySelectorAll("#filtro-chart .cg-chip").forEach(b => b.onclick = () => {
-    document.querySelectorAll("#filtro-chart .cg-chip").forEach(x => x.classList.toggle("on", x === b));
-    filtroChart = b.dataset.f;
-    document.querySelectorAll(".linha-emp").forEach(tr => tr.style.display = (filtroChart === "consig" && tr.dataset.consig !== "1") ? "none" : "");
-    desenharGrafico(); simular();
-  });
+  const SEL = {};                    // {emp_id: Set(índices)}
+  EMP.forEach(e => SEL[e.id] = new Set());
+  const ultimoClique = {};
 
-  // ── Calcular taxa a partir do valor liberado (Tabela Price)
-  document.querySelectorAll(".cg-calc").forEach(b => b.onclick = () => document.getElementById("calc-" + b.dataset.calc).classList.toggle("on"));
-  document.querySelectorAll(".cg-calc-box").forEach(box => {
-    box.querySelector("button").onclick = () => {
-      const V = num(box.querySelector("input").value), P = +box.dataset.parcela, n = +box.dataset.n;
-      const out = box.querySelector("span");
-      if (!V || P * n <= V) { out.textContent = "valor deve ser menor que a soma das parcelas"; return; }
-      let lo = 0, hi = 0.3;
-      for (let k = 0; k < 100; k++) { const m = (lo + hi) / 2; (P * (1 - Math.pow(1 + m, -n)) / m > V) ? lo = m : hi = m; }
-      const taxa = ((lo + hi) / 2 * 100).toFixed(2).replace(".", ",");
-      box.closest("td").querySelector("input[name=taxa]").value = taxa;
-      out.textContent = `≈ ${taxa}% a.m. — clique em Salvar`;
-    };
-  });
+  // ── KPIs gerais ──
+  const comParc = EMP.filter(e => e.parcelas.length);
+  document.getElementById("kpis").innerHTML = [
+    ["Soma das parcelas em aberto", brl(soma(comParc, "soma_valor")), `${comParc.reduce((s,e)=>s+e.parcelas.length,0)} parcelas em ${comParc.length} empréstimo(s)`],
+    ["Principal", brl(soma(comParc, "soma_principal")), "saldo devedor pela tabela Price"],
+    ["Juros a vencer", brl(soma(comParc, "soma_juros")), "embutidos nas parcelas que faltam"],
+    ["Para liquidar tudo hoje", brl(soma(comParc, "soma_liquidar")), `em ${hojeBr} · desconto de <strong class="cg-ok">${brl(soma(comParc,"soma_valor")-soma(comParc,"soma_liquidar"))}</strong>`],
+  ].map(([l, v, f]) => `<div class="stat"><div class="stat-label">${l}</div><div class="stat-value">${v}</div><div class="stat-foot">${f}</div></div>`).join("");
 
-  // ── Quitar em cada mês
-  function linhasQuitacao(lista) {
-    const rows = [];
-    for (let t = 0; t <= maxD; t++) {
-      let soma = 0, custo = 0, qtd = 0;
-      lista.forEach(e => e.futuras.forEach(f => { if (f.d > t) { soma += e.parcela; custo += pv(e.parcela, e.i, (f.e ?? f.d) - t); qtd++; } }));
-      if (!qtd) break;
-      rows.push({mes: t === 0 ? D.hoje : MESES[t - 1], t, qtd, soma, custo});
-    }
-    return rows;
-  }
-  const selQ = document.getElementById("sel-quit");
-  function tabelaQuitacao() {
-    const v = selQ.value;
-    const lista = v === "todos" ? EMP : v === "consig" ? EMP.filter(e => e.consignado) : EMP.filter(e => String(e.id) === v);
-    const semTaxa = lista.some(e => !e.i);
-    const tb = document.querySelector("#tbl-quit tbody");
-    const rows = linhasQuitacao(lista);
-    tb.innerHTML = rows.map((r, idx) => `<tr class="${r.t === 0 ? "cg-hl" : ""} ${idx > 12 ? "cg-mais" : ""}"><td>${r.t === 0 ? "Agora (" + mesBr(r.mes) + ")" : mesBr(r.mes)}</td>
-      <td class="num">${r.qtd}</td><td class="num">${brl(r.soma)}</td><td class="num"><b>${brl(r.custo)}</b></td>
-      <td class="num cg-ok">${brl(r.soma - r.custo)}</td><td class="num">${(r.soma ? (1 - r.custo / r.soma) * 100 : 0).toFixed(1).replace(".", ",")}%</td></tr>`).join("")
-      + (semTaxa ? `<tr><td colspan="6" class="text-faint text-small">⚠ Há empréstimo sem taxa nesta seleção — ele entra sem desconto.</td></tr>` : "")
-      || `<tr><td colspan="6" class="text-faint">Nada a quitar.</td></tr>`;
-    botaoMais("tbl-quit");
-  }
-  selQ.onchange = tabelaQuitacao;
-  const abertos = {};
-  function botaoMais(id) {
-    const tbl = document.getElementById(id), extras = tbl.querySelectorAll("tr.cg-mais");
-    extras.forEach(tr => tr.style.display = abertos[id] ? "" : "none");
-    let b = document.getElementById(id + "-mais");
-    if (!b) { b = document.createElement("button"); b.type = "button"; b.id = id + "-mais"; b.className = "btn btn-ghost btn-sm mt-2";
-      tbl.parentNode.after(b); b.onclick = () => { abertos[id] = !abertos[id]; botaoMais(id); }; }
-    b.style.display = extras.length ? "" : "none";
-    b.textContent = abertos[id] ? "Mostrar menos" : `Mostrar mais ${extras.length} meses`;
-  }
-
-  // ── Simulador: valor único disponível hoje
-  ["s-valor", "s-filtro", "s-alvo", "s-alvo-ordem", "s-peso"].forEach(id => { const x = document.getElementById(id); x.addEventListener("input", simular); x.addEventListener("change", simular); });
-  document.querySelectorAll("input[name=estrat]").forEach(r => r.addEventListener("change", simular));
-  const boxEscolher = document.getElementById("box-escolher");
-
-  // Liquidação parcial: BB por padrão (lembra a escolha neste navegador)
-  const LS = "cg-parcial-v1";
-  let parcialSalvo = null;
-  try { parcialSalvo = JSON.parse(localStorage.getItem(LS) || "null"); } catch (e) {}
-  const PARCIAL = new Set(parcialSalvo || EMP.filter(e => /(^|[^a-z])bb([^a-z]|$)|banco do brasil/i.test(e.nome)).map(e => e.id));
-  const boxParcial = document.getElementById("s-parcial");
-  boxParcial.innerHTML = EMP.map(e => `<label class="cg-chip ${PARCIAL.has(e.id) ? "on" : ""}"><input type="checkbox" value="${e.id}" ${PARCIAL.has(e.id) ? "checked" : ""}>${esc(e.nome)}</label>`).join("");
-  boxParcial.querySelectorAll("input").forEach(i => i.onchange = () => {
-    const id = +i.value; i.checked ? PARCIAL.add(id) : PARCIAL.delete(id);
-    i.parentNode.classList.toggle("on", i.checked);
-    try { localStorage.setItem(LS, JSON.stringify([...PARCIAL])); } catch (e) {}
-    simular();
-  });
-
-  const ROTULO = {desconto: "Maior desconto", fluxo: "Maior fluxo de caixa", equilibrado: "Equilibrado", quitar: "Quitar inteiros", escolher: "Escolher empréstimo"};
-  const ORDEM = {
-    desconto: (a, b) => b.fator - a.fator || b.d - a.d,   // mais juros abatidos por real
-    fluxo: (a, b) => a.d - b.d || b.e.i - a.e.i,          // parcelas mais próximas primeiro
-  };
-
-  // Liquida parcelas hoje na ordem do objetivo; nos empréstimos com liquidação parcial, a sobra abate parte de uma parcela
-  function liquidar(lista, disp, ordem, reg) {
-    const cands = [];
-    lista.forEach(e => { if (e.i > 0) e.rest.forEach(p => { if (p.v > 0.005) cands.push({e, p, d: p.d, fator: Math.pow(1 + e.i, p.x)}); }); });
-    cands.sort(ORDEM[ordem]);
-    for (const c of cands) {
-      if (disp < 0.01) break;
-      if (c.p.v < 0.005) continue;
-      const custo = c.p.v / c.fator;
-      if (custo <= disp + 0.005) {
-        disp -= custo; reg(c.e, custo, c.p.v, c.p, true); c.p.v = 0;
-      } else if (c.e.parcial) {
-        const abate = disp * c.fator;
-        reg(c.e, disp, abate, c.p, false); c.p.v -= abate; disp = 0;
-      }
-    }
-    return Math.max(disp, 0);
-  }
-
-  // Alívio distribuído no ano: a cada passo reduz o mês (dos próximos 12) com a maior parcela total
-  // e, dentro dele, liquida a parcela de maior desconto (empate: maior juros).
-  function nivelarAno(lista, disp, reg) {
-    const bloqueadas = new Set();
-    while (disp > 0.01) {
-      const carga = {};
-      lista.forEach(e => e.rest.forEach(p => { if (p.d <= 12) carga[p.d] = (carga[p.d] || 0) + p.v; }));
-      const cands = [];
-      lista.forEach(e => { if (e.i > 0) e.rest.forEach(p => {
-        if (p.d <= 12 && p.v > 0.005 && !bloqueadas.has(p)) cands.push({e, p, fator: Math.pow(1 + e.i, p.x)});
-      }); });
-      if (!cands.length) break;
-      cands.sort((a, b) => carga[b.p.d] - carga[a.p.d] || b.fator - a.fator);
-      const c = cands[0], custo = c.p.v / c.fator;
-      if (custo <= disp + 0.005) { disp -= custo; reg(c.e, custo, c.p.v, c.p, true); c.p.v = 0; }
-      else if (c.e.parcial) { const abate = disp * c.fator; reg(c.e, disp, abate, c.p, false); c.p.v -= abate; disp = 0; }
-      else bloqueadas.add(c.p);   // não cabe inteira e o banco não aceita parcial: tenta a próxima
-    }
-    return Math.max(disp, 0);
-  }
-
-  function rodar(estrat, valor, filtro) {
-    const lista = EMP.filter(e => filtro === "todos" || e.consignado)
-      .map(e => ({...e, parcial: PARCIAL.has(e.id), rest: e.futuras.map(f => ({d: f.d, x: f.e ?? f.d, v: e.parcela}))}));
-    const acoes = {};
-    let pago = 0, econ = 0;
-    const reg = (e, custo, nominal, p, inteira) => {
-      pago += custo; econ += nominal - custo;
-      const a = acoes[e.id] || (acoes[e.id] = {e, meses: [], parciais: [], custo: 0, nominal: 0, quitado: false});
-      a.custo += custo; a.nominal += nominal;
-      if (inteira) a.meses.push(MESES[p.d - 1]); else a.parciais.push({mes: MESES[p.d - 1], abate: nominal});
-    };
-    let disp = valor, quitarInfo = null;
-    if (estrat === "quitar") {
-      const alvo = lista.filter(e => e.i > 0).sort((a, b) => b.i - a.i)[0];
-      if (alvo) quitarInfo = {nome: alvo.nome, custo: alvo.rest.reduce((s, p) => s + p.v / Math.pow(1 + alvo.i, p.x), 0)};
-      const ordem = lista.filter(e => e.i > 0).sort((a, b) => b.i - a.i);
-      for (const e of ordem) {
-        const custo = e.rest.reduce((s, p) => s + p.v / Math.pow(1 + e.i, p.x), 0);
-        if (custo <= disp + 0.005) { e.rest.forEach(p => { reg(e, p.v / Math.pow(1 + e.i, p.x), p.v, p, true); p.v = 0; }); disp -= custo; }
-      }
-      disp = liquidar(lista, disp, "desconto", reg);
-    } else if (estrat === "escolher") {
-      const alvoId = +document.getElementById("s-alvo").value;
-      const ordemAlvo = document.getElementById("s-alvo-ordem").value;
-      const alvo = lista.filter(e => e.id === alvoId);
-      disp = liquidar(alvo, disp, ordemAlvo, reg);
-      const quitou = alvo.length && alvo[0].rest.every(p => p.v < 0.005);
-      if (quitou && disp > 0.01) disp = liquidar(lista.filter(e => e.id !== alvoId), disp, ordemAlvo, reg);
-    } else if (estrat === "equilibrado") {
-      const peso = +document.getElementById("s-peso").value / 100;   // fração para o alívio no ano
-      const parteFluxo = disp * peso;
-      const sobraF = nivelarAno(lista, parteFluxo, reg);
-      disp = liquidar(lista, disp - parteFluxo + sobraF, "desconto", reg);
-      if (disp > 0.01) disp = nivelarAno(lista, disp, reg);
+  // ── Cartões dos empréstimos ──
+  const lista = document.getElementById("lista");
+  lista.innerHTML = EMP.map(e => {
+    const tags = (e.consignado ? '<span class="cg-tag">consignado</span>' : '') +
+      (e.fonte === "ddc" ? `<span class="cg-tag ddc" title="DDC de ${e.ddc.posicao.split("-").reverse().join("/")}">DDC</span>` :
+       e.fonte === "gastos" ? '<span class="cg-tag est">estimado</span>' : '');
+    const sub = e.fonte === "ddc"
+      ? `Contrato …${esc(e.ddc.contrato.slice(-4))} · ${pct(e.taxa)} a.m. · DDC de ${e.ddc.posicao.split("-").reverse().join("/")}: ${brl(e.ddc.saldo_liq)}`
+      : (e.sem_prazo ? "sem prazo definido" : (e.taxa ? pct(e.taxa) + " a.m." : "sem taxa de juros"));
+    let corpo;
+    if (!e.parcelas.length) {
+      corpo = `<p class="text-dim text-small mb-0">${e.sem_prazo ? "Empréstimo sem número de parcelas em Gastos: não há cronograma para mostrar." : "Nenhuma parcela em aberto."}</p>`;
     } else {
-      disp = liquidar(lista, disp, estrat, reg);
+      const avisoTaxa = e.taxa ? "" : `<div class="alert alert-warning mb-2" style="font-size:.82rem">Sem a taxa de juros o app não separa principal e juros nem calcula desconto. Informe a taxa mensal do contrato:</div>`;
+      corpo = `${avisoTaxa}
+        ${e.fonte !== "ddc" ? `<form class="cg-taxa mb-2" method="POST" action="${TAXA_URL}">
+          ${CSRF ? `<input type="hidden" name="csrf_token" value="${esc(CSRF)}">` : ""}
+          <input type="hidden" name="expense_id" value="${e.id}"><span class="text-small text-dim">Taxa % a.m.</span>
+          <input class="form-control" name="taxa" inputmode="decimal" placeholder="Ex.: 1,85" value="${e.taxa ? String(e.taxa.toFixed(2)).replace(".", ",") : ""}">
+          <button class="btn btn-ghost btn-sm" type="submit">Salvar</button></form>` : ""}
+        <div class="cg-tools" data-emp="${e.id}">
+          <button type="button" class="btn btn-ghost btn-sm" data-a="todas">Todas</button>
+          <button type="button" class="btn btn-ghost btn-sm" data-a="nenhuma">Limpar</button>
+          <span class="sep"></span>
+          <input class="form-control" type="number" min="1" max="${e.parcelas.length}" placeholder="nº" data-in="n">
+          <button type="button" class="btn btn-ghost btn-sm" data-a="ult-n">últimas</button>
+          <button type="button" class="btn btn-ghost btn-sm" data-a="pri-n">primeiras</button>
+          <span class="sep"></span>
+          <span class="text-dim">até</span><input class="form-control valor" inputmode="decimal" placeholder="R$" data-in="v">
+          <button type="button" class="btn btn-ghost btn-sm" data-a="ult-v">das últimas</button>
+          <button type="button" class="btn btn-ghost btn-sm" data-a="pri-v">das primeiras</button>
+        </div>
+        <div class="cg-tbl table-wrap"><table class="tbl">
+          <thead><tr><th><input type="checkbox" data-all="${e.id}" title="Marcar todas"></th><th>Nº</th><th>Vencimento</th>
+            <th class="num">Valor parcela</th><th class="num">Principal</th><th class="num">Juros</th><th class="num">Liquidar hoje</th></tr></thead>
+          <tbody>${e.parcelas.map((p, k) => `<tr data-emp="${e.id}" data-k="${k}">
+            <td><input type="checkbox" data-emp="${e.id}" data-k="${k}"></td><td>${p.n}</td><td>${venc(p)}</td>
+            <td class="num">${brl(p.valor)}</td><td class="num">${brl(p.principal)}</td><td class="num text-dim">${brl(p.juros)}</td>
+            <td class="num"><b>${brl(p.liquidar)}</b></td></tr>`).join("")}</tbody>
+          <tfoot>
+            <tr><td></td><td colspan="2">Total (${e.parcelas.length})</td><td class="num">${brl(e.soma_valor)}</td><td class="num">${brl(e.soma_principal)}</td>
+              <td class="num">${brl(e.soma_juros)}</td><td class="num">${brl(e.soma_liquidar)}</td></tr>
+            <tr class="cg-sel-foot" data-foot="${e.id}"></tr>
+          </tfoot>
+        </table></div>`;
     }
-    Object.values(acoes).forEach(a => a.quitado = a.e.rest.every(p => p.v < 0.005));
-    // cronograma depois de liquidar
-    const linhas = MESES.map((mes, k) => {
-      const d = k + 1;
-      const base = lista.reduce((s, e) => s + (e.futuras.some(f => f.d === d) ? e.parcela : 0), 0);
-      const com = lista.reduce((s, e) => s + e.rest.reduce((x, p) => x + (p.d === d ? p.v : 0), 0), 0);
-      const somem = lista.filter(e => e.futuras.some(f => f.d === d) && !e.rest.some(p => p.d === d && p.v > 0.005)).map(e => e.nome);
-      return {mes, base, com, somem};
-    });
-    const ultBase = [...linhas].reverse().find(l => l.base > 0.005);
-    const ultCom = [...linhas].reverse().find(l => l.com > 0.005);
-    const idx = ym => +ym.slice(0, 4) * 12 + +ym.slice(5, 7);
-    // situação de cada empréstimo antes × depois
-    const situacao = lista.map(e => {
-      const pvp = (v, d) => e.i > 0 ? v / Math.pow(1 + e.i, d) : v;
-      const vivas = e.rest.filter(p => p.v > 0.005);
-      return {e, acao: acoes[e.id] || null,
-              nAntes: e.futuras.length, nDepois: vivas.length,
-              parcialRest: vivas.filter(p => p.v < e.parcela - 0.005).length,
-              saldoAntes: e.futuras.reduce((s, f) => s + pvp(e.parcela, f.e ?? f.d), 0),
-              saldoDepois: vivas.reduce((s, p) => s + pvp(p.v, p.x), 0)};
-    });
-    return {acoes: Object.values(acoes), situacao, pago, econ, sobra: disp, linhas, quitarInfo,
-            nQuitados: Object.values(acoes).filter(a => a.quitado).length,
-            fimBase: ultBase ? ultBase.mes : null, fimSim: ultCom ? ultCom.mes : null,
-            mesesAntes: ultBase ? (ultCom ? idx(ultBase.mes) - idx(ultCom.mes) : idx(ultBase.mes) - idx(D.hoje)) : 0,
-            prox: linhas[0] || {base: 0, com: 0},
-            caixa12: linhas.slice(0, 12).reduce((s, l) => s + l.base - l.com, 0)};
+    return `<details class="card cg-emp mb-2" id="emp-${e.id}">
+      <summary>
+        <span class="seta">▶</span>
+        <div class="nome"><strong>${esc(e.nome)}</strong>${tags}<div class="text-faint text-small">${sub}</div></div>
+        <div class="col-pc"><div class="cg-k">Parcela</div><div class="cg-v">${brl(e.parcela)}</div></div>
+        <div><div class="cg-k">Em aberto</div><div class="cg-v">${e.parcelas.length || "—"}</div></div>
+        <div><div class="cg-k">Liquidar tudo hoje</div><div class="cg-v">${e.parcelas.length ? brl(e.soma_liquidar) : "—"}</div></div>
+        <div><div class="cg-k">Selecionadas</div><div class="cg-v sel" data-sum="${e.id}">—</div></div>
+      </summary>
+      <div class="cg-body">${corpo}</div>
+    </details>`;
+  }).join("");
+
+  // ── Seleção ──
+  function marcar(id, ks, on) { const s = SEL[id]; ks.forEach(k => on ? s.add(k) : s.delete(k)); }
+  function porValor(e, ordem, lim) {
+    const ks = []; let tot = 0;
+    for (const k of ordem) { const v = e.parcelas[k].liquidar; if (tot + v > lim + 0.005) break; tot += v; ks.push(k); }
+    return ks;
+  }
+  lista.addEventListener("click", ev => {
+    const btn = ev.target.closest("[data-a]");
+    if (btn) {
+      const box = btn.closest(".cg-tools"), id = +box.dataset.emp, e = EMP.find(x => x.id === id);
+      const n = e.parcelas.length, idx = [...Array(n).keys()], a = btn.dataset.a;
+      const N = Math.max(0, Math.min(n, parseInt(box.querySelector('[data-in="n"]').value) || 0));
+      const V = num(box.querySelector('[data-in="v"]').value);
+      SEL[id].clear();
+      if (a === "todas") marcar(id, idx, true);
+      else if (a === "ult-n") marcar(id, idx.slice(n - N), true);
+      else if (a === "pri-n") marcar(id, idx.slice(0, N), true);
+      else if (a === "ult-v") marcar(id, porValor(e, idx.slice().reverse(), V), true);
+      else if (a === "pri-v") marcar(id, porValor(e, idx, V), true);
+      render(); return;
+    }
+    const all = ev.target.closest("[data-all]");
+    if (all) { const id = +all.dataset.all, e = EMP.find(x => x.id === id);
+      SEL[id].clear(); if (all.checked) marcar(id, [...e.parcelas.keys()], true); render(); return; }
+    const tr = ev.target.closest("tbody tr[data-emp]");
+    if (!tr) return;
+    const id = +tr.dataset.emp, k = +tr.dataset.k;
+    const on = ev.target.type === "checkbox" ? ev.target.checked : !SEL[id].has(k);
+    if (ev.shiftKey && ultimoClique[id] != null) {     // shift+clique marca o intervalo
+      const [a, b] = [Math.min(k, ultimoClique[id]), Math.max(k, ultimoClique[id])];
+      marcar(id, [...Array(b - a + 1).keys()].map(j => j + a), on);
+    } else marcar(id, [k], on);
+    ultimoClique[id] = k;
+    render();
+  });
+
+  function totais(e) {
+    const ps = [...SEL[e.id]].map(k => e.parcelas[k]);
+    return {n: ps.length, valor: soma(ps, "valor"), principal: soma(ps, "principal"), juros: soma(ps, "juros"), liquidar: soma(ps, "liquidar")};
   }
 
-  const faixasTxt = ms => {
-    const f = [];
-    ms.sort().forEach(m => { const u = f[f.length - 1]; if (u && addMes(u[1], 1) === m) u[1] = m; else f.push([m, m]); });
-    return f.map(x => x[0] === x[1] ? mesBr(x[0]) : `${mesBr(x[0])} a ${mesBr(x[1])}`).join("; ");
-  };
-
-  let ultimaSim = null;
-  function simular() {
-    const valor = num(document.getElementById("s-valor").value);
-    const filtro = document.getElementById("s-filtro").value;
-    const estrat = document.querySelector("input[name=estrat]:checked").value;
-    boxEscolher.style.display = estrat === "escolher" ? "" : "none";
-    document.getElementById("box-equilibrio").style.display = estrat === "equilibrado" ? "" : "none";
-    const pesoV = +document.getElementById("s-peso").value;
-    document.getElementById("s-peso-txt").textContent = `${100 - pesoV}% desconto · ${pesoV}% alívio no ano`;
-    const R = rodar(estrat, valor, filtro);
-    const tem = valor > 0;
-
-    document.getElementById("s-kpis").innerHTML = `
-      <div class="stat"><div class="stat-label">Desconto (juros economizados)</div><div class="stat-value positive">${brl(R.econ)}</div>
-        <div class="stat-foot">paga ${brl(R.pago)} por ${brl(R.pago + R.econ)} em parcelas</div></div>
-      <div class="stat"><div class="stat-label">Fim das parcelas</div><div class="stat-value">${R.fimSim ? mesBr(R.fimSim) : (tem ? "quitado" : "—")}</div>
-        <div class="stat-foot">sem liquidar: ${R.fimBase ? mesBr(R.fimBase) : "—"}${tem && R.mesesAntes > 0 ? ` · <b class="cg-ok">${R.mesesAntes} meses antes</b>` : ""}</div></div>
-      <div class="stat"><div class="stat-label">Parcelas em ${MESES[0] ? mesBr(MESES[0]) : "—"}</div><div class="stat-value">${brl(R.prox.com)}</div>
-        <div class="stat-foot">sem liquidar: ${brl(R.prox.base)}</div></div>
-      <div class="stat"><div class="stat-label">Fica no caixa em 12 meses</div><div class="stat-value ${R.caixa12 > 0 ? "positive" : ""}">${brl(R.caixa12)}</div>
-        <div class="stat-foot">parcelas que deixam de sair até ${MESES[11] ? mesBr(MESES[11]) : "—"}${R.sobra > 0.01 ? ` · sem uso: ${brl(R.sobra)}` : ""}</div></div>`;
-
-    const vazio = (n, txt) => `<tr><td colspan="${n}" class="text-faint">${txt}</td></tr>`;
-    // comparativo
-    const tc = document.querySelector("#tbl-comp tbody");
-    if (!tem) tc.innerHTML = vazio(6, "Informe o valor disponível hoje para comparar os objetivos.");
-    else {
-      const res = Object.keys(ROTULO).map(k => ({k, r: k === estrat ? R : rodar(k, valor, filtro)}));
-      const idx = ym => ym ? +ym.slice(0, 4) * 12 + +ym.slice(5, 7) : 0;
-      const melhor = (f, maior) => res.reduce((m, x) => (maior ? f(x.r) > f(m.r) + 0.005 : f(x.r) < f(m.r) - 0.005) ? x : m).k;
-      const bE = melhor(r => r.econ, true), bT = melhor(r => idx(r.fimSim), false),
-            bP = melhor(r => r.prox.com, false), bC = melhor(r => r.caixa12, true);
-      const tag = (k, b) => k === b ? '<span class="cg-tag">melhor</span>' : "";
-      tc.innerHTML = res.map(({k, r}) => `<tr class="${k === estrat ? "cg-hl" : ""}" style="cursor:pointer" data-k="${k}">
-        <td><b>${ROTULO[k]}</b>${k === estrat ? ' <span class="text-faint text-small">(escolhido)</span>' : ""}
-          ${k === "escolher" ? `<br><span class="text-faint text-small">${esc(document.getElementById("s-alvo").selectedOptions[0]?.textContent || "")}</span>` : ""}
-          ${k === "quitar" && !r.nQuitados && r.quitarInfo ? `<br><span class="text-faint text-small">nenhum coube: quitar ${esc(r.quitarInfo.nome)} custa ${brl(r.quitarInfo.custo)}</span>` : ""}</td>
-        <td class="num cg-ok">${brl(r.econ)}${tag(k, bE)}</td>
-        <td class="num">${r.fimSim ? mesBr(r.fimSim) : "quitado"}${tag(k, bT)}</td>
-        <td class="num">${brl(r.prox.com)}${tag(k, bP)}</td>
-        <td class="num">${brl(r.caixa12)}${tag(k, bC)}</td>
-        <td class="num ${r.sobra > 0.01 ? "cg-warn" : "text-faint"}">${brl(r.sobra)}</td></tr>`).join("");
-      tc.querySelectorAll("tr[data-k]").forEach(tr => tr.onclick = () => {
-        document.querySelector(`input[name=estrat][value=${tr.dataset.k}]`).checked = true; simular();
+  function render() {
+    const geral = {n: 0, valor: 0, principal: 0, juros: 0, liquidar: 0}, por = [];
+    EMP.forEach(e => {
+      if (!e.parcelas.length) return;
+      document.querySelectorAll(`tbody tr[data-emp="${e.id}"]`).forEach(tr => {
+        const on = SEL[e.id].has(+tr.dataset.k);
+        tr.classList.toggle("on", on); tr.querySelector("input").checked = on;
       });
-    }
-
-    // o que liquidar hoje
-    const ta = document.querySelector("#tbl-acoes tbody");
-    const pct = (x, y) => y > 0 ? (x / y * 100).toFixed(1).replace(".", ",") + "%" : "—";
-    const tot = R.situacao.reduce((t, x) => ({nA: t.nA + x.nAntes, nD: t.nD + x.nDepois, sA: t.sA + x.saldoAntes, sD: t.sD + x.saldoDepois}),
-                                   {nA: 0, nD: 0, sA: 0, sD: 0});
-    ta.innerHTML = !tem ? vazio(7, "Informe o valor disponível hoje.")
-      : (!R.acoes.length ? vazio(7, "O valor não cobre nenhuma parcela inteira (e nenhum empréstimo marcado aceita liquidação parcial).") : "")
-      + R.situacao.map(x => {
-          const a = x.acao, partes = [];
-          if (a) {
-            if (a.quitado) partes.push(`<b class="cg-ok">quitar o empréstimo</b> (${a.meses.length} parcelas)`);
-            else if (a.meses.length) partes.push(`${a.meses.length} parcela${a.meses.length > 1 ? "s" : ""}: ${faixasTxt(a.meses)}`);
-            a.parciais.forEach(p => partes.push(`parte da parcela de ${mesBr(p.mes)} (abate ${brl(p.abate)} dos ${brl(x.e.parcela)})`));
-          }
-          const abat = x.saldoAntes - x.saldoDepois;
-          return `<tr class="${a ? "" : "text-faint"}"><td>${esc(x.e.nome)}${x.e.consignado ? '<span class="cg-tag">consignado</span>' : ""}<br><span class="text-faint text-small">${x.e.taxa.toFixed(2).replace(".", ",")}% a.m.</span></td>
-            <td class="cg-acao">${partes.join("<br>") || '<span class="text-faint">não mexe</span>'}</td>
-            <td class="num">${x.nAntes} → <b>${x.nDepois}</b>${x.parcialRest ? `<br><span class="text-faint text-small">${x.parcialRest} com valor reduzido</span>` : ""}</td>
-            <td class="num">${brl(x.saldoAntes)} → <b>${brl(x.saldoDepois)}</b></td>
-            <td class="num ${abat > 0.005 ? "cg-ok" : ""}"><b>${a ? pct(abat, x.saldoAntes) : "0%"}</b></td>
-            <td class="num">${a ? "<b>" + brl(a.custo) + "</b>" : "—"}</td>
-            <td class="num cg-ok">${a ? brl(a.nominal - a.custo) : "—"}</td></tr>`;
-        }).join("")
-      + `<tr><td><b>Total</b>${R.sobra > 0.01 ? `<br><span class="text-faint text-small">sem uso: ${brl(R.sobra)}</span>` : ""}</td><td></td>
-            <td class="num">${tot.nA} → <b>${tot.nD}</b></td><td class="num">${brl(tot.sA)} → <b>${brl(tot.sD)}</b></td>
-            <td class="num cg-ok"><b>${pct(tot.sA - tot.sD, tot.sA)}</b></td>
-            <td class="num"><b>${brl(R.pago)}</b></td><td class="num cg-ok"><b>${brl(R.econ)}</b></td></tr>`;
-
-    // como ficam as parcelas
-    const tb = document.querySelector("#tbl-sim tbody");
-    tb.innerHTML = !tem ? vazio(5, "Informe o valor disponível hoje.")
-      : R.linhas.filter(l => l.base > 0.005).map((l, k) => {
-          const muda = l.base - l.com > 0.005;
-          return `<tr class="${muda ? "cg-hl" : ""}${k > 11 ? " cg-mais" : ""}"><td>${mesBr(l.mes)}</td>
-            <td class="num">${brl(l.base)}</td><td class="num"><b>${brl(l.com)}</b></td>
-            <td class="num ${muda ? "cg-ok" : "text-faint"}">${muda ? brl(l.base - l.com) : "—"}</td>
-            <td class="text-small text-dim">${l.somem.map(esc).join(", ") || ""}</td></tr>`;
-        }).join("");
-    ultimaSim = tem ? R.linhas : null;
-    botaoMais("tbl-sim");
-    desenharGrafico();
-  }
-
-  // ── Gráfico (SVG) de barras empilhadas + linha da simulação
-  function desenharGrafico() {
-    const lista = EMP.filter(e => filtroChart === "todos" || e.consignado);
-    const box = document.getElementById("chart");
-    if (!lista.length || !MESES.length) { box.innerHTML = '<p class="text-faint">Sem parcelas futuras.</p>'; return; }
-    const W = Math.max(640, MESES.length * 18), H = 240, pl = 64, pb = 28, pt = 10;
-    const bw = (W - pl - 10) / MESES.length;
-    const tot = MESES.map((_, k) => lista.reduce((s, e) => s + (e.futuras.some(f => f.d === k + 1) ? e.parcela : 0), 0));
-    const mx = Math.max(...tot, 1) * 1.08;
-    const y = v => pt + (H - pt - pb) * (1 - v / mx);
-    let s = `<svg width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" style="font:11px system-ui;fill:var(--text-faint)">`;
-    for (let g = 0; g <= 4; g++) {
-      const v = mx * g / 4;
-      s += `<line x1="${pl}" x2="${W - 10}" y1="${y(v)}" y2="${y(v)}" stroke="var(--border)" />
-            <text x="${pl - 6}" y="${y(v) + 4}" text-anchor="end">${(v / 1000).toFixed(1).replace(".", ",")}k</text>`;
-    }
-    MESES.forEach((m, k) => {
-      let acc = 0;
-      lista.forEach(e => {
-        if (!e.futuras.some(f => f.d === k + 1)) return;
-        s += `<rect x="${pl + k * bw + 1}" y="${y(acc + e.parcela)}" width="${Math.max(bw - 2, 1)}" height="${y(acc) - y(acc + e.parcela)}" fill="${e.cor}" opacity=".85"><title>${esc(e.nome)} · ${mesBr(m)}: ${brl(e.parcela)}</title></rect>`;
-        acc += e.parcela;
-      });
-      if ((m.endsWith("-01") && k > 1) || (k === 0 && !MESES.slice(1, 3).some(x => x.endsWith("-01")))) s += `<text x="${pl + k * bw + bw / 2}" y="${H - 8}" text-anchor="middle">${mesBr(m)}</text>`;
+      const all = document.querySelector(`[data-all="${e.id}"]`);
+      all.checked = SEL[e.id].size === e.parcelas.length;
+      all.indeterminate = SEL[e.id].size > 0 && !all.checked;
+      const t = totais(e);
+      document.querySelector(`[data-sum="${e.id}"]`).textContent = t.n ? `${t.n} · ${brl(t.liquidar)}` : "—";
+      document.querySelector(`[data-foot="${e.id}"]`).innerHTML = t.n
+        ? `<td></td><td colspan="2" style="color:var(--accent)">Selecionadas (${t.n})</td><td class="num">${brl(t.valor)}</td><td class="num">${brl(t.principal)}</td>
+           <td class="num">${brl(t.juros)}</td><td class="num" style="color:var(--accent)">${brl(t.liquidar)}</td>` : "";
+      if (t.n) {
+        Object.keys(geral).forEach(k => geral[k] += t[k]);
+        const ps = [...SEL[e.id]].sort((a, b) => a - b).map(k => e.parcelas[k]);
+        por.push(`<b>${esc(e.nome)}</b>: ${t.n} parcela(s) (${ps.length > 3 ? `nº ${ps[0].n} a ${ps[ps.length-1].n}` : ps.map(p => "nº " + p.n).join(", ")}) por <b>${brl(t.liquidar)}</b>, economia de ${brl(t.valor - t.liquidar)}`);
+      }
     });
-    if (ultimaSim && filtroChart === document.getElementById("s-filtro").value) {
-      const pts = ultimaSim.map((c, k) => `${pl + k * bw + bw / 2},${y(c.com)}`).join(" ");
-      s += `<polyline points="${pts}" fill="none" stroke="var(--text)" stroke-width="2" stroke-dasharray="5 4" />`;
+    const box = document.getElementById("resumo");
+    if (!geral.n) {
+      box.innerHTML = `<div class="text-dim" style="font-size:.88rem">Abra um empréstimo e marque as parcelas que quer liquidar (toque na linha; shift+clique marca um intervalo). O valor estimado aparece aqui.</div>`;
+      return;
     }
-    box.innerHTML = s + "</svg>";
-    document.getElementById("legend").innerHTML = lista.map(e => `<span style="--c:${e.cor}">${esc(e.nome)}</span>`).join("")
-      + (ultimaSim ? `<span style="--c:transparent;border-bottom:2px dashed var(--text)">com a simulação</span>` : "");
+    box.innerHTML = `<div class="grid-r">
+        <div><div class="cg-k">Liquidar hoje (${geral.n} parcela${geral.n>1?"s":""})</div><div class="big">${brl(geral.liquidar)}</div></div>
+        <div class="opt"><div class="cg-k">Parcelas selecionadas</div><div class="cg-v">${geral.n}</div></div>
+        <div class="opt"><div class="cg-k">Soma das parcelas</div><div class="cg-v">${brl(geral.valor)}</div></div>
+        <div class="opt"><div class="cg-k">Principal</div><div class="cg-v">${brl(geral.principal)}</div></div>
+        <div class="opt"><div class="cg-k">Juros das parcelas</div><div class="cg-v">${brl(geral.juros)}</div></div>
+        <div><div class="cg-k">Economia (desconto)</div><div class="cg-v cg-ok">${brl(geral.valor - geral.liquidar)}</div></div>
+      </div>
+      <div class="por">${por.join("<br>")}</div>
+      <div class="text-faint" style="font-size:.72rem;margin-top:6px">Estimativa para ${hojeBr}. <a href="#" id="limpar-tudo">Limpar seleção</a></div>`;
+    document.getElementById("limpar-tudo").onclick = ev => { ev.preventDefault(); EMP.forEach(e => SEL[e.id].clear()); render(); };
   }
-
-  tabelaQuitacao();
-  simular();
+  render();
+  if (location.hash) { const el = document.querySelector(location.hash); if (el && el.tagName === "DETAILS") el.open = true; }
 })();
 </script>
+{% endif %}
 {% endblock %}

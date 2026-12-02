@@ -199,3 +199,63 @@ def plano_espelho(user_id):
         return None
     ks = sorted(cr)
     return {"meses": cr, "ini": ks[0], "fim": ks[-1], "op97": bool(est.get("op97", True))}
+
+
+# ── Menu Consignados: parcelas de cada empréstimo (DDC) e liquidação por seleção ──
+def parcelas_detalhe(user_id, hoje=None):
+    """
+    Para cada empréstimo, as parcelas em aberto com:
+      valor (da parcela), principal (amortização pela tabela Price na taxa do contrato),
+      juros (valor − principal) e liquidar (valor para liquidação hoje).
+    Com DDC importado: parcelas, vencimentos e valores do DDC, e o valor de hoje pela regra
+    do BB (taxa do contrato, meses inteiros + dias/30). Sem DDC: cronograma de Gastos, a
+    partir do mês que vem, descontado por meses inteiros.
+    """
+    from app import ddc_bb
+    hoje = hoje or date.today()
+    ddcs = ddcs_do_usuario(user_id)
+    out = []
+    for x in emprestimos(user_id, hoje):
+        ddc = ddcs.get(x["id"])
+        taxa = float(x["taxa"] or 0)
+        i = taxa / 100.0
+        parc = []
+        if ddc and ddc.get("parcelas"):
+            taxa = float(ddc.get("taxa") or taxa)
+            i = taxa / 100.0
+            for p in ddc["parcelas"]:
+                v = date.fromisoformat(p["venc"])
+                if v < hoje:
+                    continue                      # já venceu (paga em folha depois da posição do DDC)
+                parc.append({"n": p["n"], "venc": v.isoformat(), "valor": float(p["valor"]),
+                             "liquidar": ddc_bb.vp_banco(p["valor"], taxa, hoje, v),
+                             "ddc_atualizado": p.get("atualizado")})
+            fonte = "ddc"
+        elif x["futuras"]:
+            for f in x["futuras"]:
+                parc.append({"n": f["num"], "venc": f["mes"] + "-01", "mes_apenas": True,
+                             "valor": float(x["parcela"]),
+                             "liquidar": float(x["parcela"]) / (1 + i) ** f["d"] if i > 0 else float(x["parcela"])})
+            fonte = "gastos"
+        else:
+            fonte = None
+        parc.sort(key=lambda p: p["venc"])
+        m = len(parc)
+        for k, p in enumerate(parc, start=1):
+            princ = p["valor"] / (1 + i) ** (m - k + 1) if i > 0 else p["valor"]
+            p["principal"] = round(princ, 2)
+            p["juros"] = round(p["valor"] - princ, 2)
+            p["liquidar"] = round(p["liquidar"], 2)
+            p["valor"] = round(p["valor"], 2)
+        out.append({
+            "id": x["id"], "nome": x["nome"], "categoria": x["categoria"], "consignado": x["consignado"],
+            "parcela": x["parcela"], "taxa": taxa, "sem_prazo": x["sem_prazo"], "total": x["total"],
+            "fonte": fonte, "parcelas": parc,
+            "ddc": ({"posicao": ddc["posicao"], "saldo_liq": ddc["saldo_liq"], "contrato": str(ddc.get("contrato", "")),
+                     "produto": ddc.get("produto"), "cet": ddc.get("cet"), "qtd": ddc.get("qtd")} if ddc else None),
+            "soma_valor": round(sum(p["valor"] for p in parc), 2),
+            "soma_principal": round(sum(p["principal"] for p in parc), 2),
+            "soma_juros": round(sum(p["juros"] for p in parc), 2),
+            "soma_liquidar": round(sum(p["liquidar"] for p in parc), 2),
+        })
+    return {"hoje": hoje.isoformat(), "emprestimos": out}
