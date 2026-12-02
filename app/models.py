@@ -787,3 +787,20 @@ class PlanoLiquidacao(db.Model):
                            nullable=False, unique=True)
     estado     = db.Column(db.Text, nullable=False, default="{}")
     updated_at = db.Column(db.DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+
+
+# ── DDC (Documento Descritivo de Crédito) importado do banco ──
+class DdcContrato(db.Model):
+    """
+    Último DDC do BB importado para um empréstimo (menu Consignados → Importar DDC).
+    Guarda a posição do banco: taxa do contrato, parcelas em ser e o valor atualizado
+    (presente) de cada uma, usado para conferir e calibrar a regra de antecipação do app.
+    """
+    __tablename__ = "ddc_contratos"
+    id          = db.Column(db.Integer, primary_key=True)
+    user_id     = db.Column(db.Integer, db.ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    expense_id  = db.Column(db.Integer, db.ForeignKey("expenses.id", ondelete="CASCADE"), nullable=False, index=True)
+    contrato    = db.Column(db.String(30))
+    posicao     = db.Column(db.Date, nullable=False)
+    dados       = db.Column(db.Text, nullable=False)     # JSON de app.ddc_bb.ler_ddc
+    created_at  = db.Column(db.DateTime, default=datetime.utcnow)

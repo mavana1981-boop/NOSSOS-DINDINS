@@ -294,14 +294,114 @@ def consignados_taxa():
     return redirect(url_for("planejamento.consignados") + f"#emp-{e.id}")
 
 
+@planejamento_bp.route("/consignados/importar-ddc", methods=["POST"])
+@login_required
+def consignados_importar_ddc():
+    """Importa DDCs do BB (PDF): ajusta parcela, prazo e taxa do empréstimo e guarda a posição do banco."""
+    import json
+    from datetime import date as _date
+    from app import consignados as cg, ddc_bb
+    from app.models import Expense, DdcContrato
+    arqs = [a for a in request.files.getlist("ddc") if a and a.filename]
+    if not arqs:
+        flash("Escolha um ou mais PDFs do DDC.", "warning")
+        return redirect(url_for("planejamento.consignados"))
+    lst = cg.emprestimos(current_user.id)
+    msgs, erros = [], []
+    for a in arqs[:10]:
+        try:
+            ddc = ddc_bb.ler_ddc(a.read())
+        except Exception as ex:
+            erros.append(f"{a.filename}: {ex}")
+            continue
+        cand = sorted((abs(x["parcela"] - ddc["parcela"]), x) for x in lst if not x["sem_prazo"])
+        cand = [c for c in cand if c[0] <= max(1.0, ddc["parcela"] * 0.005)]
+        if not cand:
+            erros.append(f"{a.filename}: nenhum empréstimo em Gastos com parcela de R$ {ddc['parcela']:.2f}")
+            continue
+        e = db.session.get(Expense, cand[0][1]["id"])
+        DdcContrato.query.filter_by(user_id=current_user.id, expense_id=e.id).delete()
+        db.session.add(DdcContrato(user_id=current_user.id, expense_id=e.id, contrato=str(ddc["contrato"])[:30],
+                                   posicao=_date.fromisoformat(ddc["posicao"]),
+                                   dados=json.dumps(ddc, ensure_ascii=False)))
+        # parcela e prazo do gasto passam a seguir o banco
+        ult = _date.fromisoformat(ddc["ultimo_venc"])
+        if e.share_mode not in ("split", "integral"):
+            e.amount = ddc["parcela"]
+        n = (ult.year - e.spent_at.year) * 12 + (ult.month - e.spent_at.month) + 1
+        if n > 0:
+            e.recurrence_months = n
+        d = Divida.query.filter_by(user_id=current_user.id, expense_id=e.id).first()
+        if not d:
+            d = Divida(user_id=current_user.id, nome=e.description[:120], expense_id=e.id,
+                       saldo=0, pagamento_minimo=0, saldo_manual=False)
+            db.session.add(d)
+        d.taxa_mensal = ddc["taxa"]
+        conf = ddc_bb.conferir(ddc)
+        _brl = lambda v: f"R$ {v:,.2f}".replace(",", "X").replace(".", ",").replace("X", ".")
+        msgs.append(f"{e.description}: {_brl(ddc['saldo_liq'])} para liquidar em "
+                    f"{_date.fromisoformat(ddc['posicao']).strftime('%d/%m/%Y')}, {ddc['em_ser']} parcelas a "
+                    f"{('%.2f' % ddc['taxa']).replace('.', ',')}% a.m.; a regra do app chega a "
+                    f"{_brl(conf['saldo_app'])} (diferença de {_brl(abs(conf['dif_saldo']))})")
+    db.session.commit()
+    try:
+        pia.sincronizar_dividas_de_gastos(current_user.id)
+    except Exception:
+        pass
+    _plano_atualiza_params(current_user.id)
+    for m in msgs:
+        flash("DDC importado — " + m, "success")
+    for m in erros:
+        flash("Não importei " + m, "warning")
+    return redirect(url_for("planejamento.consignados"))
+
+
 # ── Plano de liquidação: acompanhamento da execução mês a mês ───────
 _PLANO_IDS = ("bb2", "bb", "bb3", "fun")
 
 
+PLANO_INICIO = (2026, 12)   # 1º mês do cronograma do Plano de liquidação
+
+
+def _params_ddc(pid, ddc):
+    """Parâmetros do plano a partir do DDC: saldo pela Tabela Price um mês antes da 1ª parcela do plano."""
+    from datetime import date as _date
+    P, i = float(ddc["parcela"]), float(ddc["taxa"]) / 100
+    ult = _date.fromisoformat(ddc["ultimo_venc"])
+    pri = _date.fromisoformat(ddc["primeiro_venc"])
+    y0, m0 = max(PLANO_INICIO, (pri.year, pri.month))
+    n = (ult.year - y0) * 12 + (ult.month - m0) + 1
+    bal = P * (1 - (1 + i) ** -n) / i if i > 0 else P * n
+    return {"id": pid, "bal": round(bal, 2), "parc": round(P, 2), "rate": float(ddc["taxa"])}
+
+
+def _plano_atualiza_params(user_id):
+    """Depois de importar DDCs, atualiza saldos/parcelas/taxas de partida do plano salvo."""
+    import json
+    from app.models import PlanoLiquidacao
+    p = PlanoLiquidacao.query.filter_by(user_id=user_id).first()
+    if not p:
+        return
+    try:
+        est = json.loads(p.estado or "{}")
+    except Exception:
+        return
+    sug = _sugestao_plano(user_id)
+    params = {x["id"]: x for x in (est.get("params") or []) if isinstance(x, dict)}
+    for pid, v in sug.items():
+        if v.get("ddc"):
+            params[pid] = {k: v[k] for k in ("id", "bal", "parc", "rate")}
+    est["params"] = list(params.values()) or None
+    p.estado = json.dumps(est, ensure_ascii=False)
+    db.session.commit()
+
+
 def _sugestao_plano(user_id):
-    """Saldo para quitar hoje, parcela e taxa dos consignados do plano, lidos do menu Consignados."""
+    """Saldo para quitar hoje, parcela e taxa dos consignados do plano, lidos do menu Consignados
+    (ou do DDC importado, quando houver)."""
     from app import consignados as cg
     out = {}
+    ddcs = cg.ddcs_do_usuario(user_id)
     try:
         lst = cg.emprestimos(user_id)
     except Exception:
@@ -311,6 +411,9 @@ def _sugestao_plano(user_id):
         if not pid:
             continue
         if pid in out or not x.get("saldo_hoje"):
+            continue
+        if x["id"] in ddcs:
+            out[pid] = dict(_params_ddc(pid, ddcs[x["id"]]), ddc=True)
             continue
         out[pid] = {"id": pid, "bal": round(float(x["saldo_hoje"]), 2),
                     "parc": round(float(x["parcela"] or 0), 2), "rate": float(x["taxa"] or 0)}

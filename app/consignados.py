@@ -53,10 +53,28 @@ def _cronograma(e, y0, m0):
     return futuras, _ym(fy, fm)
 
 
+def ddcs_do_usuario(user_id):
+    """{expense_id: dados do último DDC importado}."""
+    from app.models import DdcContrato
+    out = {}
+    try:
+        for r in DdcContrato.query.filter_by(user_id=user_id).order_by(DdcContrato.posicao.asc(),
+                                                                         DdcContrato.id.asc()).all():
+            try:
+                out[r.expense_id] = json.loads(r.dados)
+            except Exception:
+                pass
+    except Exception:
+        pass
+    return out
+
+
 def emprestimos(user_id, hoje=None):
     """Lista de empréstimos do usuário (consignados primeiro)."""
     from app.models import Expense, Divida
+    from app import ddc_bb
     hoje = hoje or date.today()
+    ddcs = ddcs_do_usuario(user_id)
     y0, m0 = hoje.year, hoje.month
     salario_ids = _ids_salario_mes(user_id)
     dividas = {d.expense_id: d for d in Divida.query.filter(
@@ -91,6 +109,30 @@ def emprestimos(user_id, hoje=None):
                 "saldo_hoje": saldo_estimado(parcela, item["taxa"], len(futuras)),
                 "nominal_restante": round(parcela * len(futuras), 2),
             })
+            ddc = ddcs.get(e.id)
+            if ddc and item["taxa"]:
+                # Regra do banco (DDC): desconto pela taxa do contrato por meses + dias/30 até cada vencimento.
+                import calendar as _cal
+                dia = int(ddc.get("dia_venc") or 21)
+                def _venc(ym):
+                    yy, mm = int(ym[:4]), int(ym[5:7])
+                    return date(yy, mm, min(dia, _cal.monthrange(yy, mm)[1]))
+                soma = 0.0
+                for f in futuras:
+                    f["e"] = round(ddc_bb.expoente_banco(hoje, _venc(f["mes"])), 4)
+                    soma += ddc_bb.vp_banco(parcela, item["taxa"], hoje, _venc(f["mes"]))
+                venc_mes = date(y0, m0, min(dia, _cal.monthrange(y0, m0)[1]))
+                pend = item["atual"] and venc_mes > hoje        # a deste mês ainda não venceu
+                if pend:
+                    soma += ddc_bb.vp_banco(parcela, item["taxa"], hoje, venc_mes)
+                item["saldo_hoje"] = round(soma, 2)
+                item["nominal_restante"] = round(parcela * (len(futuras) + (1 if pend else 0)), 2)
+                conf = ddc_bb.conferir(ddc)
+                item["ddc"] = {"posicao": ddc["posicao"], "saldo_banco": ddc["saldo_liq"],
+                               "contrato_fim": str(ddc.get("contrato", ""))[-4:], "taxa": ddc["taxa"],
+                               "cet": ddc.get("cet"), "dia": dia, "pendente_mes": bool(pend),
+                               "dif": conf["dif_saldo"], "ultimo": ddc["ultimo_venc"][:7],
+                               "em_ser": ddc["em_ser"]}
         out.append(item)
     out.sort(key=lambda x: (not x["consignado"], x["sem_prazo"], -(x["nominal_restante"] or 0)))
     return out
