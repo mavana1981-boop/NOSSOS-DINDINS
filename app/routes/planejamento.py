@@ -431,7 +431,21 @@ def plano_liquidacao():
     except Exception:
         estado = {}
     sug = _sugestao_plano(current_user.id)
-    dados = json.dumps({"estado": estado, "sugestao": sug,
+    # Quanto custa quitar hoje todos os empréstimos (menu Consignados; regra do banco quando há DDC)
+    quitar = {"total": 0.0, "itens": [], "data": None}
+    try:
+        from app import consignados as cg
+        from datetime import date as _date
+        for x in cg.emprestimos(current_user.id):
+            if x.get("saldo_hoje"):
+                quitar["itens"].append({"nome": x["nome"], "valor": round(float(x["saldo_hoje"]), 2),
+                                        "banco": bool(x.get("ddc"))})
+                quitar["total"] += float(x["saldo_hoje"])
+        quitar["total"] = round(quitar["total"], 2)
+        quitar["data"] = _date.today().strftime("%d/%m/%Y")
+    except Exception:
+        pass
+    dados = json.dumps({"estado": estado, "sugestao": sug, "quitar": quitar,
                         "salvar": url_for("planejamento.plano_liquidacao_salvar")},
                        ensure_ascii=False).replace("</", "<\\/")
     return render_template("planejamento/plano_liquidacao.html", dados=dados,
