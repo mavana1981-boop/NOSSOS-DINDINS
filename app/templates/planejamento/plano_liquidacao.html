@@ -17,6 +17,8 @@
   .pl-tbl tr.done td { background:rgba(126,166,107,.08); }
   .pl-tbl tr.short td { background:rgba(196,101,74,.12); }
   .pl-tbl tr.next td { background:var(--accent-glow); }
+  .pl-tbl tr.aporte td { color:var(--gold); font-weight:600; }
+  .pl-tbl tr.aporte td b { color:var(--gold); }
   .pl-tbl tr.yr td { background:var(--bg-elev); color:var(--gold); font-weight:700; font-size:.8rem; padding:6px 10px; }
   .pl-tbl input[type=number] { width:120px; padding:5px 8px; text-align:right; background:var(--bg-elev); color:var(--text);
                                border:1px solid var(--border-strong); border-radius:var(--radius); }
@@ -235,7 +237,7 @@ function render(){
    document.getElementById('sint-tot').innerHTML=`<tr style="font-weight:700;border-top:2px solid var(--border-strong)"><td>Total</td><td class="n">${brl(T[0])}</td><td class="n">${brl(T[1])}</td><td class="n">${brl(T[2])}</td><td class="n">${T[3]>0.5?brl(T[3]):'—'}</td><td class="n">${brl(T[4])}</td><td colspan="2" class="text-dim" style="font-weight:400;font-size:.75rem">${(proj.sav0?'+ R$ 97 mil do crédito novo no BB 2 em dez/2026. ':'')}Meses marcados entram pelo valor realizado.</td></tr>`;}
   let html='',yr=null;
   for(const r of proj.rows){const y=ym(r.t).y;if(y!==yr){yr=y;html+=`<tr class="yr"><td colspan="7">${y}</td></tr>`}
-    const k=key(r.t);const real=S.realized[k];const cls=r.real?(r.short>0.5?'short':'done'):(next&&r.t===next.t?'next':'');
+    const k=key(r.t);const real=S.realized[k];const cls=(r.real?(r.short>0.5?'short':'done'):(next&&r.t===next.t?'next':''))+(r.lump>0.5?' aporte':'');
     const tags=(r.bb2>0.5?`<span class="tag" style="background:var(--bg-elev);color:var(--text)">inclui ${brl(r.bb2)} do BB 2 que não é mais descontado</span>`:'')+(r.cred>0.5?`<span class="tag" style="background:var(--bg-elev);color:var(--text)">${brl(r.cred)} do crédito novo</span>`:'')+(r.lump-r.cred>0.5?`<span class="tag" style="background:var(--bg-elev);color:var(--text)">aporte ${brl(r.lump-r.cred)}</span>`:'')+(r.catchv>0.5?`<span class="tag">+ ${brl(r.catchv)} reposição</span>`:'');
     const fmtn=n=>n>=0.95?(Math.round(n*10)/10).toLocaleString('pt-BR'):'parte de 1';const dest=(r.dest.length?r.dest.map(x=>'<b>'+esc(x.name)+'</b>: '+brl(x.u)+' → ≈ '+fmtn(x.n)+(x.first?' <b>primeiras</b> ('+lab(x.u0)+(x.u1!==x.u0?' a '+lab(x.u1):'')+')':' <b>últimas</b>')).join('<br>'):(r.t===1?'':'—'));const q=r.quit.length?` <b class="early">${esc(r.quit.join(', '))} quitado</b>`:'';
     const inp=r.real?`<td class="n real" data-l="Realizado">${brl(+real.antec)}${real.modo&&real.modo!=='primeiras'?` <span class="text-dim" style="font-size:.75rem">(${real.modo==='ultimas'?'últimas':'metade/metade'})</span>`:''}${r.short>0.5?` <span class="late">faltou ${brl(r.short)}</span>`:''} <button class="btn btn-ghost btn-sm" data-undo="${k}">Desfazer</button></td>`:`<td class="n real" data-l="Realizado"><input type="number" min="0" step="100" id="in-${k}" value="${Math.round(r.planned)}" aria-label="Valor antecipado em ${lab(r.t)}">${r.b2on&&r.t>1?`<select id="md-${k}" class="form-control" style="width:auto;display:inline-block;padding:4px 6px;font-size:.78rem;margin-right:6px" aria-label="Onde liquidar no BB 2"><option value="primeiras">BB 2: primeiras</option><option value="ultimas">BB 2: últimas</option><option value="metade">BB 2: metade/metade</option></select>`:''}<button class="btn btn-primary btn-sm" data-ok="${k}">Confirmar</button></td>`;
