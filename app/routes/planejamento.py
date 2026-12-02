@@ -263,11 +263,11 @@ def importar_gastos():
 @planejamento_bp.route("/consignados")
 @login_required
 def consignados():
+    import json
     from app import consignados as cg
-    p = _perfil()
-    dados = cg.dados_painel(current_user.id)
-    return render_template("planejamento/consignados.html", d=dados, perfil=p,
-                           mes_br=pia._mes_br)
+    dados = cg.parcelas_detalhe(current_user.id)
+    return render_template("planejamento/consignados.html", d=dados,
+                           dados_json=json.dumps(dados, ensure_ascii=False).replace("</", "<\\/"))
 
 
 @planejamento_bp.route("/consignados/taxa", methods=["POST"])
@@ -302,10 +302,12 @@ def consignados_importar_ddc():
     from datetime import date as _date
     from app import consignados as cg, ddc_bb
     from app.models import Expense, DdcContrato
+    volta = ("planejamento.consignados" if request.form.get("voltar") == "consignados"
+             else "planejamento.plano_liquidacao")
     arqs = [a for a in request.files.getlist("ddc") if a and a.filename]
     if not arqs:
         flash("Escolha um ou mais PDFs do DDC.", "warning")
-        return redirect(url_for("planejamento.plano_liquidacao"))
+        return redirect(url_for(volta))
     lst = cg.emprestimos(current_user.id)
     msgs, erros = [], []
     for a in arqs[:10]:
@@ -353,7 +355,7 @@ def consignados_importar_ddc():
         flash("DDC importado — " + m, "success")
     for m in erros:
         flash("Não importei " + m, "warning")
-    return redirect(url_for("planejamento.plano_liquidacao"))
+    return redirect(url_for(volta))
 
 
 # ── Plano de liquidação: acompanhamento da execução mês a mês ───────
