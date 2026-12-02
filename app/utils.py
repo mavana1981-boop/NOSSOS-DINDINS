@@ -82,17 +82,25 @@ def register_context(app):
     @app.context_processor
     def inject_globals():
         _nao_lidas = 0
+        _push_perdido = None
         try:
             from flask_login import current_user as _cu
             if _cu.is_authenticated:
-                from app.models import Notificacao
+                from app.models import Notificacao, PushInscricao
                 _nao_lidas = Notificacao.query.filter_by(user_id=_cu.id, lida=False).count()
+                # Celular que deixou de receber (o navegador recusou o envio) e não tem outro ativo
+                _ins = PushInscricao.query.filter_by(user_id=_cu.id).all()
+                _cel = lambda i: any(k in (i.aparelho or "") for k in ("Android", "iPhone", "Mobile"))
+                _mortos = [i for i in _ins if _cel(i) and i.expirado_em]
+                if _mortos and not any(_cel(i) and not i.expirado_em for i in _ins):
+                    _push_perdido = max(i.expirado_em for i in _mortos).strftime("%d/%m")
         except Exception:
             _nao_lidas = 0
         return {
             "current_year": datetime.now().year,
             "app_name": "Nosso Dindin",
             "notificacoes_nao_lidas": _nao_lidas,
+            "push_perdido": _push_perdido,
         }
 
 
