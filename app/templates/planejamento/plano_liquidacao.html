@@ -100,7 +100,7 @@
       <select id="catch" class="form-control" style="width:auto"><option value="aporte">o próximo aporte (jan ou jul)</option><option value="6m">os próximos 6 meses, em partes iguais</option><option value="none">não repor, só recalcular</option></select>
       <span class="text-dim" id="save" style="font-size:.8rem"></span></span>
   </div>
-  <p class="text-dim" style="font-size:.8rem">“Soma das parcelas em folha” é o que o banco desconta no mês, sempre abaixo de R$ 10 mil. O BB 2 é parcela em folha, mas as antecipações dele vão nas <b>primeiras</b> (as próximas a vencer): assim ele já está pago quando chega o mês e não é descontado. Antecipação = o valor mensal das Premissas (R$ 3 mil, a partir de jan/2027) + as parcelas dos empréstimos já quitados + os aportes de jan (R$ 30 mil) e jul (R$ 20 mil) + o uso do crédito novo de R$ 97 mil nos meses escolhidos nas Premissas. No campo Realizado, informe tudo o que antecipou no mês. “Primeiras” = as próximas parcelas a vencer; “últimas” = as do fim do contrato (maior desconto, encurta o prazo).</p>
+  <p class="text-dim" style="font-size:.8rem">“Soma das parcelas em folha” é o que o banco desconta no mês, sempre abaixo de R$ 10 mil. O BB 2 é parcela em folha. Na estratégia padrão (Premissas), cada antecipação paga nas <b>primeiras</b> (as próximas a vencer) só o necessário para a folha nunca passar de R$ 10 mil, contando com o que vai entrar nos meses seguintes (antecipação mensal e aportes); o resto vai nas <b>últimas</b>, onde o desconto é maior. Antecipação = o valor mensal das Premissas (R$ 3 mil, a partir de jan/2027) + as parcelas dos empréstimos já quitados + os aportes de jan (R$ 30 mil) e jul (R$ 20 mil) + o uso do crédito novo de R$ 97 mil nos meses escolhidos nas Premissas. No campo Realizado, informe tudo o que antecipou no mês. “Primeiras” = as próximas parcelas a vencer; “últimas” = as do fim do contrato (maior desconto, encurta o prazo).</p>
   <div class="pl-scroll"><table class="pl-tbl" id="tbl-carne"><thead><tr><th>Mês</th><th class="n">Soma das parcelas em folha</th><th class="n">Antecipação planejada</th><th>Liquida o quê</th><th>Prestações que faltam</th><th class="n">Total do mês</th><th class="n">Realizado</th></tr></thead><tbody id="months"></tbody></table></div>
 </div>
 
@@ -108,6 +108,10 @@
   <div class="card">
     <h3 style="margin-top:0">Premissas</h3>
     <label class="pl-row mb-2" for="mensal" style="font-size:.9rem">Antecipação mensal: R$ <input type="number" id="mensal" min="0" step="500" class="form-control" style="width:120px;display:inline-block"> a partir de <input type="month" id="desde" min="2026-12" class="form-control" style="width:auto;display:inline-block"></label>
+    <label class="pl-row mb-2" for="estrB2" style="font-size:.9rem">Antecipações do BB 2:
+      <select id="estrB2" class="form-control" style="width:auto;display:inline-block">
+        <option value="teto">só o necessário para a folha ficar até R$ 10 mil; o resto nas últimas (maior desconto)</option>
+        <option value="primeiras">sempre nas próximas parcelas</option></select></label>
     <label class="form-check mb-2"><input type="checkbox" id="espelhar"> Espelhar no Fluxo de Caixa (parcelas de cada empréstimo, crédito novo e antecipações do plano)</label>
     <label class="form-check mb-2"><input type="checkbox" id="op97"> Crédito novo de R$ 97 mil (120x R$ 1.820, a partir de jan/2027), usado para antecipar os consignados</label>
     <div class="pl-row mb-2" id="uso97-box" style="font-size:.85rem;gap:8px;flex-wrap:wrap">Uso do crédito:
@@ -145,8 +149,9 @@ let D={};try{D=JSON.parse(document.getElementById('pl-dados').textContent)}catch
 const SUG=D.sugestao||{};
 const defParams=()=>DEF.map(l=>SUG[l.id]?{...SUG[l.id]}:{id:l.id,bal:l.bal,parc:l.parc,rate:l.rate});
 const USO97_DEF={'2026-12':0,'2027-01':20000,'2027-02':50000};
-let S=Object.assign({v:1,catchup:'aporte',op97:true,uso97:{...USO97_DEF},mensal:3000,desde:'2027-01',espelhar:true,realized:{},params:null},D.estado||{});if(!(+S.mensal>=0))S.mensal=3000;if(!/^\d{4}-\d{2}$/.test(S.desde||''))S.desde='2027-01';
-if(!S.realized)S.realized={};if(!S.uso97||typeof S.uso97!=='object')S.uso97={...USO97_DEF};
+const TETO=10000;
+let S=Object.assign({v:1,catchup:'aporte',estrB2:'teto',op97:true,uso97:{...USO97_DEF},mensal:3000,desde:'2027-01',espelhar:true,realized:{},params:null},D.estado||{});if(!(+S.mensal>=0))S.mensal=3000;if(!/^\d{4}-\d{2}$/.test(S.desde||''))S.desde='2027-01';
+if(!S.realized)S.realized={};if(!['teto','primeiras'].includes(S.estrB2))S.estrB2='teto';if(!S.uso97||typeof S.uso97!=='object')S.uso97={...USO97_DEF};
 const uso97=t=>S.op97?Math.max(0,+(S.uso97||{})[key(t)]||0):0;
 {const dp=defParams(),cur=Array.isArray(S.params)?S.params:[];S.params=dp.map(p=>cur.find(x=>x&&x.id===p.id)||p)}
 // saldo informado = valor um mês antes da 1ª parcela (como no menu Consignados); traz para nov/2026 quando a 1ª parcela é depois de dez
@@ -165,6 +170,12 @@ function simulate(useReal,nada){
   const remOf=(l,t)=>l.inst?Math.ceil(b2left(t)-0.02):Math.ceil(nrem(l,t)-0.02);
   const order=S.op97?['bb2','novo','bb3','bb','fun']:['bb2','bb3','bb','fun'];
   const rem0=Object.fromEntries(L.map(l=>[l.id,l.inst?Math.ceil(b2left(0)-0.02):Math.ceil(nrem(l,0)-0.02)]));
+  const aporteDe=u=>{const e=ym(u);return (u>=2&&e.m===0?30000:0)+(u>=8&&e.m===6?20000:0)+uso97(u)};
+  // Quanto antecipar HOJE nas próximas parcelas do BB 2 para a folha nunca passar do teto,
+  // contando com o que entra nos meses seguintes (antecipação mensal, parcelas liberadas e aportes).
+  function needB2(t,oth,freedNow){const al=Math.max(0,TETO-oth);const H=Math.min(B2.n,t+60);
+    let acc=0,best=0;for(let u=t;u<=H;u++){const pv=1/Math.pow(1+B2.r,u-t);acc+=Math.max(0,B2.P*B2.f[u]-al)*pv;
+      if(u>t)acc-=((key(u)>=S.desde?(+S.mensal||0):0)+freedNow+aporteDe(u))*pv;best=Math.max(best,acc)}return best}
   const add={};let freed=0;const rows=[];const end={};let total=0;
   for(let t=1;t<=240;t++){
     const d=ym(t);const cred=nada?0:uso97(t);const lump=(t>=2&&d.m===0?30000:0)+(t>=8&&d.m===6?20000:0)+cred;
@@ -177,7 +188,16 @@ function simulate(useReal,nada){
     for(const l of L){if(end[l.id]||l.inst)continue;l.bal*=1+l.rate/100;if(t>=l.start){const pay=Math.min(l.parc,l.bal);l.bal-=pay;folha+=pay;if(pay>0.5)pays.push([l.name,pay,l.id])}}
     const b2on=!!(B2&&!end.bb2);let pool=inputv;const dest=[];const sav={};
     for(const id of order){const l=by[id];if(end[id]||pool<=0.01)continue;
-      if(l.inst){const md=(r&&r.modo)||'primeiras';let fp=md==='ultimas'?0:md==='metade'?pool/2:pool;let ep=pool-fp;
+      if(l.inst&&S.estrB2==='teto'&&!(r&&r.modo)){
+        const oth=L.filter(x=>!x.inst&&!end[x.id]).reduce((a,x)=>a+x.parc,0);const al=Math.max(0,TETO-oth);
+        let fp=Math.min(pool,needB2(t,oth,freed));let ep=pool-fp;let u0=0,u1=0,cnt=0,spent=0;
+        for(let u=t;u<=B2.n&&fp>0.5;u++){const exc=B2.P*B2.f[u]-al;if(exc<=0.5)continue;const unit=B2.P/Math.pow(1+B2.r,u-t);
+          const x=Math.min(exc/B2.P,fp/unit);B2.f[u]-=x;cnt+=x;spent+=x*unit;fp-=x*unit;if(!u0)u0=u;u1=u}
+        if(spent>0.5){dest.push({name:l.name,u:spent,n:cnt,first:true,u0,u1});sav.bb2=(sav.bb2||0)+cnt*B2.P-spent}
+        ep+=fp;let cnt2=0,sp2=0;for(let u=B2.n;u>=t&&ep>0.5;u--){if(B2.f[u]<=0)continue;const unit=B2.P/Math.pow(1+B2.r,u-t);const c=unit*B2.f[u];
+          if(ep>=c){ep-=c;sp2+=c;cnt2+=B2.f[u];B2.f[u]=0}else{const x=ep/unit;B2.f[u]-=x;cnt2+=x;sp2+=ep;ep=0}}
+        if(sp2>0.5){dest.push({name:l.name,u:sp2,n:cnt2});sav.bb2=(sav.bb2||0)+cnt2*B2.P-sp2}pool=ep;}
+      else if(l.inst){const md=(r&&r.modo)||'primeiras';let fp=md==='ultimas'?0:md==='metade'?pool/2:pool;let ep=pool-fp;
         let u0=0,u1=0,cnt=0,spent=0;for(let u=t;u<=B2.n&&fp>0.5;u++){if(B2.f[u]<=0)continue;const unit=B2.P/Math.pow(1+B2.r,u-t);const c=unit*B2.f[u];
           if(fp>=c){fp-=c;spent+=c;cnt+=B2.f[u];B2.f[u]=0}else{const x=fp/unit;B2.f[u]-=x;cnt+=x;spent+=fp;fp=0}if(!u0)u0=u;u1=u}
         if(spent>0.5){dest.push({name:l.name,u:spent,n:cnt,first:true,u0,u1});sav.bb2=(sav.bb2||0)+cnt*B2.P-spent}
@@ -244,7 +264,7 @@ function render(){
     html+=`<tr class="${cls}"><td class="mes" data-l="Mês">${ym(r.t).y>=2027?`<span class="text-dim" style="font-variant-numeric:tabular-nums">${(ym(r.t).y-2027)*12+ym(r.t).m+1}.</span> `:''}<b>${lab(r.t)}</b></td><td class="n${r.folha>10000.5?' late':''}" data-l="Soma das parcelas em folha"><span class="tip" tabindex="0" aria-label="${esc(r.pays.map(p=>p[0]+': '+brl(p[1])).join(' · '))}" data-tip="${esc(r.pays.map(p=>p[0]+': '+brl(p[1])).join('\n'))}"><b>${brl(r.folha)}</b></span></td><td class="n" data-l="Antecipação planejada">${brl(r.planned)}${tags}</td><td class="mini wide" data-l="Liquida o quê">${dest}${q}</td><td class="mini" data-l="Prestações que faltam" style="white-space:nowrap">${proj.L.filter(l=>r.rem[l.id]>0).map(l=>esc(SHORT[l.id]||l.name)+' <b>'+r.rem[l.id]+'</b>').join('<br>')||'<b class="early">nenhuma</b>'}</td><td class="n" data-l="Total do mês"><b>${brl(r.folha+(r.real?r.inputv:r.planned))}</b></td>${inp}</tr>`;
   }
   document.getElementById('months').innerHTML=html;
-  document.getElementById('catch').value=S.catchup;document.getElementById('op97').checked=!!S.op97;document.querySelectorAll('[data-uso]').forEach(i=>{i.value=Math.round(+(S.uso97||{})[i.dataset.uso]||0);i.disabled=!S.op97});{const u=Object.values(S.uso97||{}).reduce((a,v)=>a+(+v||0),0);document.getElementById('uso97-resto').textContent=S.op97?(97000-u>0.5?'sem destino: '+brl(97000-u):97000-u<-0.5?'passou '+brl(u-97000)+' dos R$ 97 mil':'R$ 97 mil alocados'):''}document.getElementById('espelhar').checked=S.espelhar!==false;document.getElementById('mensal').value=Math.round(+S.mensal);document.getElementById('desde').value=S.desde;
+  document.getElementById('catch').value=S.catchup;document.getElementById('estrB2').value=S.estrB2;document.getElementById('op97').checked=!!S.op97;document.querySelectorAll('[data-uso]').forEach(i=>{i.value=Math.round(+(S.uso97||{})[i.dataset.uso]||0);i.disabled=!S.op97});{const u=Object.values(S.uso97||{}).reduce((a,v)=>a+(+v||0),0);document.getElementById('uso97-resto').textContent=S.op97?(97000-u>0.5?'sem destino: '+brl(97000-u):97000-u<-0.5?'passou '+brl(u-97000)+' dos R$ 97 mil':'R$ 97 mil alocados'):''}document.getElementById('espelhar').checked=S.espelhar!==false;document.getElementById('mensal').value=Math.round(+S.mensal);document.getElementById('desde').value=S.desde;
   document.getElementById('params').innerHTML=S.params.map(p=>{const d=DEF.find(x=>x.id===p.id);return `<tr><td>${esc(d.name)}</td><td class="n"><input type="number" step="0.01" data-p="${p.id}" data-f="bal" value="${p.bal}" aria-label="Saldo ${esc(d.name)}"></td><td class="n"><input type="number" step="0.01" data-p="${p.id}" data-f="parc" value="${p.parc}" aria-label="Parcela ${esc(d.name)}"></td><td class="n"><input type="number" step="0.01" data-p="${p.id}" data-f="rate" value="${p.rate}" aria-label="Juros ${esc(d.name)}"></td></tr>`}).join('');
   lastBase=base;lastProj=proj;lastNada=simulate(false,true);draw();
 }
@@ -272,12 +292,13 @@ document.addEventListener('click',e=>{const b=e.target.closest('button');if(!b)r
   else if(b.id==='fromApp'){S.params=defParams();persist()}
   else if(b.id==='saveParams'){for(const i of document.querySelectorAll('[data-p]')){const p=S.params.find(x=>x.id===i.dataset.p);const v=+i.value;if(p&&isFinite(v))p[i.dataset.f]=v}persist()}
   else if(b.id==='copy'){const t=JSON.stringify(S);document.getElementById('io').value=t;navigator.clipboard&&navigator.clipboard.writeText(t).then(()=>iom('Dados copiados.'),()=>iom('Selecione o texto acima e copie.'))}
-  else if(b.id==='import'){try{const o=JSON.parse(document.getElementById('io').value);if(!o||typeof o.realized!=='object')throw 0;S={v:1,catchup:['aporte','6m','none'].includes(o.catchup)?o.catchup:'aporte',op97:!!o.op97,uso97:(o.uso97&&typeof o.uso97==='object')?o.uso97:{...USO97_DEF},realized:o.realized,params:defParams().map(p=>(Array.isArray(o.params)?o.params:[]).find(x=>x&&x.id===p.id)||p)};persist();iom('Dados importados.')}catch(err){iom('Não reconheci esses dados.')}}
+  else if(b.id==='import'){try{const o=JSON.parse(document.getElementById('io').value);if(!o||typeof o.realized!=='object')throw 0;S={v:1,catchup:['aporte','6m','none'].includes(o.catchup)?o.catchup:'aporte',estrB2:o.estrB2==='primeiras'?'primeiras':'teto',op97:!!o.op97,uso97:(o.uso97&&typeof o.uso97==='object')?o.uso97:{...USO97_DEF},realized:o.realized,params:defParams().map(p=>(Array.isArray(o.params)?o.params:[]).find(x=>x&&x.id===p.id)||p)};persist();iom('Dados importados.')}catch(err){iom('Não reconheci esses dados.')}}
   else if(b.id==='reset'){if(b.dataset.arm){S.realized={};delete b.dataset.arm;b.textContent='Limpar marcações';persist()}else{b.dataset.arm='1';b.textContent='Clique de novo para limpar'}}
 });
 function iom(t){document.getElementById('iomsg').textContent=t}
 document.getElementById('catch').addEventListener('change',e=>{S.catchup=e.target.value;persist()});
 document.getElementById('op97').addEventListener('change',e=>{S.op97=e.target.checked;persist()});
+document.getElementById('estrB2').addEventListener('change',e=>{S.estrB2=e.target.value;persist()});
 document.querySelectorAll('[data-uso]').forEach(i=>i.addEventListener('change',()=>{S.uso97={...(S.uso97||{}),[i.dataset.uso]:Math.max(0,+i.value||0)};persist()}));
 document.getElementById('desde').addEventListener('change',e=>{if(/^\d{4}-\d{2}$/.test(e.target.value)){S.desde=e.target.value;persist()}});
 document.getElementById('mensal').addEventListener('change',e=>{const v=+e.target.value;S.mensal=isFinite(v)&&v>=0?v:3000;persist()});

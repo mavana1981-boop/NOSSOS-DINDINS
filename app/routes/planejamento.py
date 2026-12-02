@@ -519,6 +519,7 @@ def plano_liquidacao_salvar():
                 continue
     estado = {"v": 1,
               "catchup": o.get("catchup") if o.get("catchup") in ("aporte", "6m", "none") else "aporte",
+              "estrB2": "primeiras" if o.get("estrB2") == "primeiras" else "teto",
               "op97": bool(o.get("op97", True)), "uso97": uso97, "realized": realized,
               "mensal": _mensal_plano(o.get("mensal")),
               "desde": o.get("desde") if isinstance(o.get("desde"), str) and len(o.get("desde")) == 7 and o.get("desde")[4] == "-" else "2027-01",
