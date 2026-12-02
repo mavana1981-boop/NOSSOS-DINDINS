@@ -71,7 +71,13 @@
 
 <div class="card mb-3">
   <h3 style="margin-top:0">Empréstimos</h3>
-  <div class="pl-scroll"><table class="pl-tbl"><thead><tr><th>Empréstimo</th><th class="n">Parcela</th><th class="n">Juros a.m.</th><th class="n">Prestações que faltam</th><th class="n">Saldo após último mês marcado</th><th class="n">Economizado com antecipações</th><th>Quitação no plano</th><th>Quitação projetada</th></tr></thead><tbody id="loans"></tbody></table></div>
+  <div class="pl-scroll"><table class="pl-tbl"><thead><tr><th>Empréstimo</th><th class="n">Parcela</th><th class="n">Juros a.m.</th><th class="n">Prestações que faltam</th><th class="n">Saldo após último mês marcado</th><th class="n">Economizado com antecipações</th><th>Quitação no plano</th><th>Quitação projetada</th></tr></thead><tbody id="loans"></tbody><tfoot id="loans-tot"></tfoot></table></div>
+</div>
+
+<div class="card mb-3">
+  <h3 style="margin-top:0">Cronograma sintético das antecipações</h3>
+  <p class="text-dim" style="font-size:.8rem;margin-top:-4px">Por ano: quanto vai para os empréstimos além das parcelas, de onde vem e o que liquida.</p>
+  <div class="pl-scroll"><table class="pl-tbl"><thead><tr><th>Ano</th><th class="n">Mensal</th><th class="n">Aportes</th><th class="n">Parcelas de quitados</th><th class="n">Reposição</th><th class="n">Total antecipado</th><th>Liquida</th><th>Quitados no ano</th></tr></thead><tbody id="sint"></tbody><tfoot id="sint-tot"></tfoot></table></div>
 </div>
 
 <div class="card mb-3">
@@ -196,6 +202,21 @@ function render(){
    ].map(([b,t,s,tp])=>`<div class="stat"><span class="tip" tabindex="0" data-tip="${esc(tp)}" style="${tp?'':'border:0;cursor:default'}"><b>${esc(b)}</b></span><span>${esc(t)}</span><br><span style="font-size:.72rem;opacity:.75">${esc(s)}</span></div>`).join('')}
   document.getElementById('loans').innerHTML=L.map(l=>{const ob=base.end[l.id],op=proj.end[l.id];const diff=op-ob;const cls=diff>0?'late':diff<0?'early':'';const p=S.params.find(x=>x.id===l.id);const parc=l.id==='novo'?1820:+p.parc;const rate=l.id==='novo'?1.60:+p.rate;const fr=lr?proj.rows[lr-1].rem[l.id]:proj.rem0[l.id];const brow=lr?base.rows[Math.min(lr,base.rows.length)-1]:null;const fb=brow?brow.rem[l.id]:base.rem0[l.id];const s0=l.id==='bb2'?proj.sav0:0;const ecoR=s0+proj.rows.filter(x=>x.t<=lr).reduce((a,x)=>a+(x.sav[l.id]||0),0);const ecoT=s0+proj.rows.reduce((a,x)=>a+(x.sav[l.id]||0),0);
     return `<tr><td><b>${esc(l.name)}</b></td><td class="n">${brl(parc)}</td><td class="n">${rate.toFixed(2).replace('.',',')}%</td><td class="n"><b>${fr}</b>${fb!==fr?` <span class="text-dim" style="font-size:.75rem">(plano: ${fb})</span>`:''}</td><td class="n">${at?brl(at[l.id]):'—'}</td><td class="n"><b class="early">${brl(ecoR)}</b><br><span class="text-dim" style="font-size:.72rem">até o fim: ${brl(ecoT)}</span></td><td>${lab(ob)}</td><td class="${cls}">${lab(op)}${diff?` (${diff>0?'+':''}${diff} ${Math.abs(diff)>1?'meses':'mês'})`:''}</td></tr>`}).join('');
+  {const parcOf=l=>l.id==='novo'?1820:+(S.params.find(x=>x.id===l.id)||{}).parc||0;
+   const nx=proj.rows.find(x=>!x.real)||proj.rows[0];
+   const totP=L.reduce((a,l)=>a+parcOf(l),0);
+   const totF=L.reduce((a,l)=>a+((lr?proj.rows[lr-1].rem[l.id]:proj.rem0[l.id])||0),0);
+   const totS=at?L.reduce((a,l)=>a+(at[l.id]||0),0):null;
+   const eco=L.reduce((a,l)=>{const s0=l.id==='bb2'?proj.sav0:0;return [a[0]+s0+proj.rows.filter(x=>x.t<=lr).reduce((p,x)=>p+(x.sav[l.id]||0),0),a[1]+s0+proj.rows.reduce((p,x)=>p+(x.sav[l.id]||0),0)]},[0,0]);
+   document.getElementById('loans-tot').innerHTML=`<tr style="font-weight:700;border-top:2px solid var(--border-strong)"><td>Soma das parcelas</td><td class="n">${brl(totP)}</td><td class="n text-dim" style="font-weight:400;font-size:.75rem">em folha em ${lab(nx.t)}: ${brl(nx.folha)}</td><td class="n">${totF}</td><td class="n">${totS!==null?brl(totS):'—'}</td><td class="n early">${brl(eco[0])}<br><span class="text-dim" style="font-size:.72rem;font-weight:400">até o fim: ${brl(eco[1])}</span></td><td></td><td></td></tr>`;
+   const Y={};for(const r of proj.rows){const y=ym(r.t).y;const o=Y[y]||(Y[y]={m:0,a:0,f:0,c:0,tot:0,dest:[],quit:[],n:0});
+     const tot=r.real?r.inputv:r.planned;const freedPart=Math.max(0,r.planned-r.lump-r.catchv-(key(r.t)>=S.desde?(+S.mensal||0):0));
+     o.m+=r.real?0:Math.max(0,r.planned-r.lump-r.catchv-freedPart);o.a+=r.real?0:r.lump;o.f+=r.real?0:freedPart;o.c+=r.real?0:r.catchv;o.tot+=tot;if(r.real)o.n++;
+     for(const d of r.dest)if(!o.dest.includes(d.name))o.dest.push(d.name);o.quit.push(...r.quit.map(q=>q+' ('+MES[ym(r.t).m]+')'))}
+   const ys=Object.keys(Y);let T=[0,0,0,0,0];
+   document.getElementById('sint').innerHTML=ys.map(y=>{const o=Y[y];T=[T[0]+o.m,T[1]+o.a,T[2]+o.f,T[3]+o.c,T[4]+o.tot];
+     return `<tr><td><b>${y}</b>${o.n?` <span class="text-dim" style="font-size:.7rem">(${o.n} ${o.n>1?'meses marcados':'mês marcado'})</span>`:''}</td><td class="n">${brl(o.m)}</td><td class="n">${brl(o.a)}</td><td class="n">${brl(o.f)}</td><td class="n">${o.c>0.5?brl(o.c):'—'}</td><td class="n"><b>${brl(o.tot)}</b></td><td style="font-size:.8rem">${esc(o.dest.join(' → '))||'—'}</td><td style="font-size:.8rem" class="early">${esc(o.quit.join(', '))||'—'}</td></tr>`}).join('');
+   document.getElementById('sint-tot').innerHTML=`<tr style="font-weight:700;border-top:2px solid var(--border-strong)"><td>Total</td><td class="n">${brl(T[0])}</td><td class="n">${brl(T[1])}</td><td class="n">${brl(T[2])}</td><td class="n">${T[3]>0.5?brl(T[3]):'—'}</td><td class="n">${brl(T[4])}</td><td colspan="2" class="text-dim" style="font-weight:400;font-size:.75rem">${(proj.sav0?'+ R$ 97 mil do crédito novo no BB 2 em dez/2026. ':'')}Meses marcados entram pelo valor realizado.</td></tr>`;}
   let html='',yr=null;
   for(const r of proj.rows){const y=ym(r.t).y;if(y!==yr){yr=y;html+=`<tr class="yr"><td colspan="7">${y}</td></tr>`}
     const k=key(r.t);const real=S.realized[k];const cls=r.real?(r.short>0.5?'short':'done'):(next&&r.t===next.t?'next':'');
