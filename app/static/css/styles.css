@@ -179,7 +179,9 @@ h3 { font-size: 1.15rem; }
 .user-card-name { font-size: 0.85rem; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .user-card-role { font-size: 0.7rem; color: var(--text-faint); text-transform: uppercase; letter-spacing: 0.1em; }
 
-.sidebar-bottom { position: absolute; bottom: 20px; left: 18px; right: 18px; }
+/* Cartão do usuário no fim do menu, sem cobrir itens quando a lista é longa */
+.sidebar { display: flex; flex-direction: column; }
+.sidebar-bottom { margin-top: auto; padding-top: 20px; }
 
 /* =============== MAIN =============== */
 .main {
