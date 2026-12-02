@@ -23,6 +23,67 @@
       var n = {{ notificacoes_nao_lidas|default(0)|int }};
       (n > 0 ? navigator.setAppBadge(n) : navigator.clearAppBadge()).catch(function () {});
     }
+    // Notificações desligadas neste aparelho (o Chrome do celular desliga sozinho sites pouco usados):
+    // mostra uma faixa para reativar com um toque.
+    (function () {
+      if (!("serviceWorker" in navigator && "PushManager" in window && "Notification" in window)) return;
+      var LS = function (k, v) { try { if (v === undefined) return localStorage.getItem(k); localStorage.setItem(k, v); } catch (e) { return null; } };
+      if (Notification.permission === "granted") { LS("dindin_push_ok", "1"); return; }
+      var perdido = {{ (push_perdido or "")|tojson }};
+      var celular = /Android|iPhone|Mobile/i.test(navigator.userAgent);
+      if (!(LS("dindin_push_ok") || (perdido && celular))) return;       // nunca ativou aqui
+      var adiado = +(LS("dindin_push_adiado") || 0);
+      if (Date.now() - adiado < 24 * 3600 * 1000) return;
+      window.addEventListener("load", function () {
+        var inst = !!(window.matchMedia("(display-mode: standalone)").matches || navigator.standalone);
+        var bar = document.createElement("div");
+        bar.id = "push-faixa";
+        bar.setAttribute("role", "alert");
+        bar.style.cssText = "position:sticky;top:0;z-index:60;background:#c4654a;color:#fff;padding:10px 14px;font-size:14px;line-height:1.4;display:flex;flex-wrap:wrap;gap:8px 12px;align-items:center";
+        var txt = document.createElement("span");
+        txt.style.flex = "1 1 260px";
+        txt.textContent = "🔕 As notificações do Dindin foram desligadas neste aparelho" +
+          (perdido ? " (o navegador parou de aceitar os avisos em " + perdido + ")" : "") +
+          ". O Chrome do celular faz isso sozinho com sites pouco abertos." +
+          (!inst && /Android/i.test(navigator.userAgent) ? " Dica: instale o app (menu ⋮ → Instalar app); instalado, o Chrome não desliga." : "");
+        var ok = document.createElement("button");
+        ok.type = "button"; ok.textContent = "Reativar notificações";
+        ok.style.cssText = "background:#fff;color:#c4654a;border:0;border-radius:8px;padding:8px 12px;font-weight:700;min-height:40px";
+        var no = document.createElement("button");
+        no.type = "button"; no.textContent = "Agora não";
+        no.style.cssText = "background:transparent;color:#fff;border:1px solid #fff;border-radius:8px;padding:8px 12px;min-height:40px";
+        bar.append(txt, ok, no);
+        document.body.prepend(bar);
+        no.addEventListener("click", function () { LS("dindin_push_adiado", String(Date.now())); bar.remove(); });
+        ok.addEventListener("click", async function () {
+          var p = await Notification.requestPermission();
+          if (p !== "granted") {
+            txt.textContent = "O navegador está bloqueando. Toque no cadeado ao lado do endereço → Permissões → Notificações → Permitir. " +
+              "Depois volte aqui (ou instale o app pelo menu ⋮ → Instalar app).";
+            ok.remove(); return;
+          }
+          LS("dindin_push_ok", "1");
+          try {
+            var reg = await navigator.serviceWorker.register("/sw.js", { scope: "/" });
+            await navigator.serviceWorker.ready;
+            var chave = (await (await fetch("/push/chave", { credentials: "same-origin" })).json()).publicKey;
+            var s = chave.replace(/-/g, "+").replace(/_/g, "/"); s += "=".repeat((4 - s.length % 4) % 4);
+            var bytes = Uint8Array.from(atob(s), function (c) { return c.charCodeAt(0); });
+            var sub = await reg.pushManager.getSubscription();
+            if (!sub) sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: bytes });
+            var r = await (await fetch("/push/inscrever", { method: "POST", credentials: "same-origin",
+              headers: { "Content-Type": "application/json" }, body: JSON.stringify(Object.assign(sub.toJSON(), { instalado: inst })) })).json();
+            if (r && r.renovar) {
+              await sub.unsubscribe();
+              sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: bytes });
+              await fetch("/push/inscrever", { method: "POST", credentials: "same-origin",
+                headers: { "Content-Type": "application/json" }, body: JSON.stringify(Object.assign(sub.toJSON(), { instalado: inst })) });
+            }
+            bar.style.background = "#4f7a45"; txt.textContent = "🔔 Notificações reativadas neste aparelho."; no.textContent = "Fechar";
+          } catch (e) { txt.textContent = "Não consegui reativar agora. Tente pela página Meus Avisos → Ativar neste aparelho."; }
+        });
+      });
+    })();
     // Mantém a inscrição push deste aparelho viva no servidor: se o servidor a
     // perdeu (expirou, trocou de chave), refaz sozinho sempre que o app abre.
     if ("serviceWorker" in navigator && "PushManager" in window && "Notification" in window
