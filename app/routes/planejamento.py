@@ -502,6 +502,13 @@ def plano_liquidacao_salvar():
                     realized[k]["modo"] = v["modo"]
             except (TypeError, ValueError):
                 continue
+    uso97 = {}
+    for k, v in (o.get("uso97") or {}).items() if isinstance(o.get("uso97"), dict) else []:
+        if isinstance(k, str) and len(k) == 7 and k[4] == "-":
+            try:
+                uso97[k] = max(0.0, min(500000.0, round(float(v or 0), 2)))
+            except (TypeError, ValueError):
+                continue
     params = []
     for it in o.get("params") or []:
         if isinstance(it, dict) and it.get("id") in _PLANO_IDS:
@@ -512,7 +519,7 @@ def plano_liquidacao_salvar():
                 continue
     estado = {"v": 1,
               "catchup": o.get("catchup") if o.get("catchup") in ("aporte", "6m", "none") else "aporte",
-              "op97": bool(o.get("op97", True)), "realized": realized,
+              "op97": bool(o.get("op97", True)), "uso97": uso97, "realized": realized,
               "mensal": _mensal_plano(o.get("mensal")),
               "desde": o.get("desde") if isinstance(o.get("desde"), str) and len(o.get("desde")) == 7 and o.get("desde")[4] == "-" else "2027-01",
               "params": params or None,
