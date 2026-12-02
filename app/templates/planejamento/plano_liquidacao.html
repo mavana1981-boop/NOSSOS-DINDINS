@@ -107,7 +107,7 @@
     <h3 style="margin-top:0">Premissas</h3>
     <label class="pl-row mb-2" for="mensal" style="font-size:.9rem">Antecipação mensal: R$ <input type="number" id="mensal" min="0" step="500" class="form-control" style="width:120px;display:inline-block"> a partir de <input type="month" id="desde" min="2026-12" class="form-control" style="width:auto;display:inline-block"></label>
     <label class="form-check mb-2"><input type="checkbox" id="espelhar"> Espelhar no Fluxo de Caixa (parcelas de cada empréstimo, crédito novo e antecipações do plano)</label>
-    <label class="form-check mb-2"><input type="checkbox" id="op97"> Crédito novo de R$ 97 mil (120x R$ 1.820), usado para antecipar os consignados</label>
+    <label class="form-check mb-2"><input type="checkbox" id="op97"> Crédito novo de R$ 97 mil (120x R$ 1.820, a partir de jan/2027), usado para antecipar os consignados</label>
     <div class="pl-row mb-2" id="uso97-box" style="font-size:.85rem;gap:8px;flex-wrap:wrap">Uso do crédito:
       <label>dez/2026 R$ <input type="number" min="0" step="1000" data-uso="2026-12" class="form-control" style="width:100px;display:inline-block"></label>
       <label>jan/2027 R$ <input type="number" min="0" step="1000" data-uso="2027-01" class="form-control" style="width:100px;display:inline-block"></label>
@@ -132,7 +132,7 @@
 {
 
 const DEF=[{id:'bb2',name:'BB 2',bal:279476.20,parc:7233.16,rate:1.40,start:1},{id:'bb',name:'BB',bal:272345.02,parc:4846.44,rate:1.35,start:1},{id:'bb3',name:'BB 3',bal:139806.30,parc:2968,rate:1.53,start:2},{id:'fun',name:'Funpresp',bal:17040.36,parc:353.19,rate:1.24,start:1}];
-const NOVO={id:'novo',name:'Crédito novo',bal:97000,parc:1820,rate:1.5955,start:1};
+const NOVO={id:'novo',name:'Crédito novo',bal:97000,parc:1820,rate:1.5955,start:2};
 const MES=['jan','fev','mar','abr','mai','jun','jul','ago','set','out','nov','dez'];
 const ym=t=>{const i=11+(t-1);return{y:2026+Math.floor(i/12),m:i%12}};
 const key=t=>{const d=ym(t);return d.y+'-'+String(d.m+1).padStart(2,'0')};
@@ -154,7 +154,7 @@ function simulate(useReal,nada){
   // Com o crédito novo, o BB 2 é acompanhado parcela a parcela: ele é parcela em folha, mas as
   // antecipações liquidam as PRÓXIMAS parcelas dele antes do desconto, para a folha ficar abaixo de R$ 10 mil.
   let B2=null;let sav0=0;
-  if(S.op97){L.push({...NOVO});by.novo=L[L.length-1];const b=by.bb2;const r=b.rate/100;
+  if(S.op97){L.push({...NOVO,bal:NOVO.bal/Math.pow(1+NOVO.rate/100,NOVO.start-1)});by.novo=L[L.length-1];const b=by.bb2;const r=b.rate/100;
     const n=Math.max(1,Math.round(-Math.log(1-b.bal*r/b.parc)/Math.log(1+r)));
     B2={l:b,P:b.parc,r,n,f:Array(n+1).fill(1)};B2.f[0]=0;b.inst=true;
     }
