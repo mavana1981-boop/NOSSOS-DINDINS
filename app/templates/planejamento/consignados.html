@@ -50,6 +50,20 @@
   <a class="btn btn-ghost" href="{{ url_for('planejamento.dividas') }}">Dívidas →</a>
 </div>
 
+<div class="card mb-3">
+  <form method="POST" action="{{ url_for('planejamento.consignados_importar_ddc') }}" enctype="multipart/form-data"
+        class="flex-between" style="flex-wrap:wrap;gap:10px;">
+    <div>
+      <strong>Importar DDC do banco (PDF)</strong>
+      <p class="text-dim text-small mb-0">O Documento Descritivo de Crédito do BB traz o saldo para liquidação e o valor atualizado de cada parcela.
+        O app ajusta parcela, prazo e taxa do empréstimo e passa a calcular a liquidação como o banco: desconto pela taxa do contrato,
+        por meses + dias/30 até cada vencimento.</p>
+    </div>
+    <span><input type="file" name="ddc" accept="application/pdf" multiple class="form-control" style="width:auto;display:inline-block">
+      <button class="btn btn-primary btn-sm" type="submit">Importar</button></span>
+  </form>
+</div>
+
 {% set k = d.kpi %}
 {% if not d.lista %}
 <div class="card empty-state">
@@ -142,14 +156,19 @@
           </div>
           {% endif %}
         </td>
-        <td class="num">{{ x.saldo_hoje|brl if x.saldo_hoje is not none else '—' }}</td>
+        <td class="num">{{ x.saldo_hoje|brl if x.saldo_hoje is not none else '—' }}
+          {% if x.ddc %}<br><span class="text-faint text-small" title="Contrato final {{ x.ddc.contrato_fim }} · CET {{ ('%.2f'|format(x.ddc.cet or 0))|replace('.', ',') }}% a.m.">regra do banco{% if x.ddc.pendente_mes %} · inclui a de {{ x.ddc.dia }}/{{ d.hoje[5:7] }}{% endif %}<br>
+          DDC de {{ x.ddc.posicao[8:10] }}/{{ x.ddc.posicao[5:7] }}: {{ x.ddc.saldo_banco|brl }}
+          <span class="cg-ok">(app {{ '±' if x.ddc.dif|abs < 1 else '' }}{{ x.ddc.dif|abs|brl }})</span></span>{% endif %}</td>
         <td class="num {{ 'cg-ok' if x.taxa else 'text-faint' }}">
           {% if x.nominal_restante is not none %}{{ (x.nominal_restante - x.saldo_hoje)|brl }}{% else %}—{% endif %}</td>
       </tr>
     {% endfor %}
     </tbody>
   </table></div>
-  <p class="text-faint text-small mt-2 mb-0">“Quitar hoje” = valor presente das parcelas que faltam (a deste mês já conta como paga),
+  <p class="text-faint text-small mt-2 mb-0">Nos empréstimos com DDC importado, “Quitar hoje” segue a regra do banco: cada parcela em ser
+    (inclusive a deste mês, se ainda não venceu) descontada pela taxa do contrato por meses inteiros + dias corridos/30 até o vencimento.
+    Nos demais, “Quitar hoje” = valor presente das parcelas que faltam (a deste mês já conta como paga),
     descontados os juros pela taxa do contrato — é o desconto proporcional que o banco é obrigado a dar na quitação/antecipação.
     O valor do boleto pode variar alguns reais por IOF/dias corridos. A taxa salva aqui também vale na tela Dívidas.</p>
 </div>
@@ -308,7 +327,7 @@
     const rows = [];
     for (let t = 0; t <= maxD; t++) {
       let soma = 0, custo = 0, qtd = 0;
-      lista.forEach(e => e.futuras.forEach(f => { if (f.d > t) { soma += e.parcela; custo += pv(e.parcela, e.i, f.d - t); qtd++; } }));
+      lista.forEach(e => e.futuras.forEach(f => { if (f.d > t) { soma += e.parcela; custo += pv(e.parcela, e.i, (f.e ?? f.d) - t); qtd++; } }));
       if (!qtd) break;
       rows.push({mes: t === 0 ? D.hoje : MESES[t - 1], t, qtd, soma, custo});
     }
@@ -368,7 +387,7 @@
   // Liquida parcelas hoje na ordem do objetivo; nos empréstimos com liquidação parcial, a sobra abate parte de uma parcela
   function liquidar(lista, disp, ordem, reg) {
     const cands = [];
-    lista.forEach(e => { if (e.i > 0) e.rest.forEach(p => { if (p.v > 0.005) cands.push({e, p, d: p.d, fator: Math.pow(1 + e.i, p.d)}); }); });
+    lista.forEach(e => { if (e.i > 0) e.rest.forEach(p => { if (p.v > 0.005) cands.push({e, p, d: p.d, fator: Math.pow(1 + e.i, p.x)}); }); });
     cands.sort(ORDEM[ordem]);
     for (const c of cands) {
       if (disp < 0.01) break;
@@ -393,7 +412,7 @@
       lista.forEach(e => e.rest.forEach(p => { if (p.d <= 12) carga[p.d] = (carga[p.d] || 0) + p.v; }));
       const cands = [];
       lista.forEach(e => { if (e.i > 0) e.rest.forEach(p => {
-        if (p.d <= 12 && p.v > 0.005 && !bloqueadas.has(p)) cands.push({e, p, fator: Math.pow(1 + e.i, p.d)});
+        if (p.d <= 12 && p.v > 0.005 && !bloqueadas.has(p)) cands.push({e, p, fator: Math.pow(1 + e.i, p.x)});
       }); });
       if (!cands.length) break;
       cands.sort((a, b) => carga[b.p.d] - carga[a.p.d] || b.fator - a.fator);
@@ -407,7 +426,7 @@
 
   function rodar(estrat, valor, filtro) {
     const lista = EMP.filter(e => filtro === "todos" || e.consignado)
-      .map(e => ({...e, parcial: PARCIAL.has(e.id), rest: e.futuras.map(f => ({d: f.d, v: e.parcela}))}));
+      .map(e => ({...e, parcial: PARCIAL.has(e.id), rest: e.futuras.map(f => ({d: f.d, x: f.e ?? f.d, v: e.parcela}))}));
     const acoes = {};
     let pago = 0, econ = 0;
     const reg = (e, custo, nominal, p, inteira) => {
@@ -419,11 +438,11 @@
     let disp = valor, quitarInfo = null;
     if (estrat === "quitar") {
       const alvo = lista.filter(e => e.i > 0).sort((a, b) => b.i - a.i)[0];
-      if (alvo) quitarInfo = {nome: alvo.nome, custo: alvo.rest.reduce((s, p) => s + p.v / Math.pow(1 + alvo.i, p.d), 0)};
+      if (alvo) quitarInfo = {nome: alvo.nome, custo: alvo.rest.reduce((s, p) => s + p.v / Math.pow(1 + alvo.i, p.x), 0)};
       const ordem = lista.filter(e => e.i > 0).sort((a, b) => b.i - a.i);
       for (const e of ordem) {
-        const custo = e.rest.reduce((s, p) => s + p.v / Math.pow(1 + e.i, p.d), 0);
-        if (custo <= disp + 0.005) { e.rest.forEach(p => { reg(e, p.v / Math.pow(1 + e.i, p.d), p.v, p, true); p.v = 0; }); disp -= custo; }
+        const custo = e.rest.reduce((s, p) => s + p.v / Math.pow(1 + e.i, p.x), 0);
+        if (custo <= disp + 0.005) { e.rest.forEach(p => { reg(e, p.v / Math.pow(1 + e.i, p.x), p.v, p, true); p.v = 0; }); disp -= custo; }
       }
       disp = liquidar(lista, disp, "desconto", reg);
     } else if (estrat === "escolher") {
@@ -461,8 +480,8 @@
       return {e, acao: acoes[e.id] || null,
               nAntes: e.futuras.length, nDepois: vivas.length,
               parcialRest: vivas.filter(p => p.v < e.parcela - 0.005).length,
-              saldoAntes: e.futuras.reduce((s, f) => s + pvp(e.parcela, f.d), 0),
-              saldoDepois: vivas.reduce((s, p) => s + pvp(p.v, p.d), 0)};
+              saldoAntes: e.futuras.reduce((s, f) => s + pvp(e.parcela, f.e ?? f.d), 0),
+              saldoDepois: vivas.reduce((s, p) => s + pvp(p.v, p.x), 0)};
     });
     return {acoes: Object.values(acoes), situacao, pago, econ, sobra: disp, linhas, quitarInfo,
             nQuitados: Object.values(acoes).filter(a => a.quitado).length,
