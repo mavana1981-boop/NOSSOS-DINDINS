@@ -57,8 +57,19 @@
     <h1 id="headline">📉 Plano de liquidação</h1>
     <p>Marque cada mês o que você realmente antecipou. O que faltar é reposto no cronograma e as datas de quitação são recalculadas.</p>
   </div>
-  <a class="btn btn-ghost" href="{{ url_for('planejamento.consignados') }}">Consignados →</a>
 </div>
+
+<details class="card mb-3">
+  <summary style="cursor:pointer;font-weight:600">Importar DDC do banco (PDF)</summary>
+  <form method="POST" action="{{ url_for('planejamento.consignados_importar_ddc') }}" enctype="multipart/form-data"
+        class="pl-row" style="margin-top:10px">
+    <p class="text-dim" style="font-size:.8rem;margin:0;flex:1 1 320px">O DDC do BB traz o saldo para liquidação e o valor atualizado de cada parcela.
+      O app ajusta parcela, prazo e taxa do empréstimo e passa a calcular a liquidação como o banco.</p>
+    <input type="file" name="ddc" accept="application/pdf" multiple class="form-control" style="width:auto">
+    <input type="hidden" name="voltar" value="plano">
+    <button class="btn btn-primary btn-sm" type="submit">Importar</button>
+  </form>
+</details>
 
 <div class="grid grid-3 mb-3" id="eco-cards"></div>
 <div class="grid grid-4 mb-3" id="kpis"></div>

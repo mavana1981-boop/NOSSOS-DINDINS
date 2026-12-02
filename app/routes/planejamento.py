@@ -305,7 +305,7 @@ def consignados_importar_ddc():
     arqs = [a for a in request.files.getlist("ddc") if a and a.filename]
     if not arqs:
         flash("Escolha um ou mais PDFs do DDC.", "warning")
-        return redirect(url_for("planejamento.consignados"))
+        return redirect(url_for("planejamento.plano_liquidacao"))
     lst = cg.emprestimos(current_user.id)
     msgs, erros = [], []
     for a in arqs[:10]:
@@ -353,7 +353,7 @@ def consignados_importar_ddc():
         flash("DDC importado — " + m, "success")
     for m in erros:
         flash("Não importei " + m, "warning")
-    return redirect(url_for("planejamento.consignados"))
+    return redirect(url_for("planejamento.plano_liquidacao"))
 
 
 # ── Plano de liquidação: acompanhamento da execução mês a mês ───────
