@@ -63,8 +63,8 @@
     <td class="desc"><b>{{ u.descricao }}</b>{% if u.obs %}<br><span class="text-dim" style="font-size:.74rem">{{ u.obs }}</span>{% endif %}
       {% if u.executado %}<br><span class="cr-chip">✓ {{ 'recebido' if l.cred else 'executado' }}{% if u.data_execucao %} em {{ u.data_execucao.strftime('%d/%m') }}{% endif %}</span>{% endif %}</td>
     <td>{% if l.cred %}<span class="cr-chip pos">↑ entrada</span>{% else %}<span class="cr-chip">↓ saída</span>{% endif %}</td>
-    <td class="n {{ 'pos' if l.cred }}">{{ '+' if l.cred }}{{ l.plan|brl }}</td>
-    <td class="n {{ 'pos' if l.cred }}">{% if u.executado %}{{ '+' if l.cred }}{{ l.real|brl }}{% if l.dif and (l.dif|abs) >= 0.01 %}<br><span class="{{ ('pos' if l.dif > 0 else 'neg') if l.cred else ('neg' if l.dif > 0 else 'pos') }}" style="font-size:.72rem">{{ '+' if l.dif > 0 }}{{ l.dif|brl }}</span>{% endif %}{% else %}—{% endif %}</td>
+    <td class="n {{ 'pos' if l.cred else 'neg' }}">{{ '+' if l.cred else '−' }}{{ l.plan|brl }}</td>
+    <td class="n {{ ('pos' if l.cred else 'neg') if u.executado }}">{% if u.executado %}{{ '+' if l.cred else '−' }}{{ l.real|brl }}{% if l.dif and (l.dif|abs) >= 0.01 %}<br><span class="{{ ('pos' if l.dif > 0 else 'neg') if l.cred else ('neg' if l.dif > 0 else 'pos') }}" style="font-size:.72rem">{{ '+' if l.dif > 0 }}{{ l.dif|brl }}</span>{% endif %}{% else %}—{% endif %}</td>
     <td class="n"><b class="{{ 'neg' if l.saldo < 0 }}">{{ l.saldo|brl }}</b></td>
     <td><div class="cr-acts">
       <form method="POST" action="{{ url_for('investimentos.cronograma_executar', uso_id=u.id) }}">
