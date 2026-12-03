@@ -1,4 +1,5 @@
 """Menu Investimentos: posições que chegam pela Pluggy (Open Finance)."""
+import re
 from datetime import date, datetime, timedelta
 from decimal import Decimal, InvalidOperation
 
@@ -31,7 +32,7 @@ def _valor(txt):
     t = (txt or "").replace("R$", "").replace(" ", "").strip()
     if not t:
         return None
-    if "," in t:
+    if "," in t or re.fullmatch(r"-?\d{1,3}(\.\d{3})+", t):   # 1.234,56 ou 10.000 (milhar com ponto)
         t = t.replace(".", "").replace(",", ".")
     try:
         v = Decimal(t)
@@ -49,30 +50,40 @@ def _data(txt):
 
 def _cronograma(uid, total_pluggy):
     """Lançamentos em ordem de data com o saldo corrente: cada uso consome o valor executado (se já saiu)
-    ou o planejado (se ainda vai sair). Saldo atual = partida − executados."""
+    ou o planejado (se ainda vai sair); lançamentos a crédito somam ao saldo.
+    Saldo atual = partida − saídas executadas + entradas recebidas."""
     cfg = InvestimentoCronogramaCfg.query.filter_by(user_id=uid).first()
     partida = _f(cfg.saldo_inicial) if cfg else total_pluggy
     usos = (InvestimentoUso.query.filter_by(user_id=uid)
             .order_by(InvestimentoUso.data, InvestimentoUso.id).all())
     hoje = date.today()
-    linhas, corrente, exec_total, pend_total = [], partida, 0.0, 0.0
+    linhas, corrente = [], partida
+    exec_total = pend_total = entr_exec = entr_pend = 0.0
     for u in usos:
         plan = _f(u.valor_planejado) or 0
         real = (_f(u.valor_executado) if u.valor_executado is not None else plan) if u.executado else None
-        consumo = real if u.executado else plan
-        corrente -= consumo
+        valor = real if u.executado else plan
+        cred = bool(u.credito)
+        corrente += valor if cred else -valor
         if u.executado:
-            exec_total += real
+            if cred:
+                entr_exec += real
+            else:
+                exec_total += real
+        elif cred:
+            entr_pend += plan
         else:
             pend_total += plan
-        linhas.append({"u": u, "plan": plan, "real": real, "saldo": corrente,
+        linhas.append({"u": u, "plan": plan, "real": real, "saldo": corrente, "cred": cred,
                        "dif": (real - plan) if u.executado else None,
                        "atrasado": (not u.executado) and u.data < hoje})
-    saldo_atual = partida - exec_total
-    final = partida - exec_total - pend_total
-    base = partida if partida and partida > 0 else 1
+    saldo_atual = partida - exec_total + entr_exec
+    final = saldo_atual - pend_total + entr_pend
+    base = (partida + entr_exec + entr_pend) or 1
+    if base <= 0:
+        base = 1
     return {"definido": cfg is not None, "partida": partida, "linhas": linhas,
-            "executado": exec_total, "pendente": pend_total, "saldo_atual": saldo_atual, "final": final,
+            "executado": exec_total, "pendente": pend_total, "entr_exec": entr_exec, "entr_pend": entr_pend, "saldo_atual": saldo_atual, "final": final,
             "pct_exec": max(0, min(100, exec_total / base * 100)),
             "pct_pend": max(0, min(100 - min(100, exec_total / base * 100), pend_total / base * 100)),
             "atrasados": sum(1 for l in linhas if l["atrasado"]),
@@ -170,9 +181,10 @@ def cronograma_saldo():
 def cronograma_novo():
     d, desc, v = _data(request.form.get("data")), (request.form.get("descricao") or "").strip(), _valor(request.form.get("valor"))
     if not d or not desc or v is None or v <= 0:
-        flash("Preencha data, descrição e um valor maior que zero.", "warning")
+        flash("Preencha data, descrição e um valor maior que zero (use o tipo Entrada para créditos).", "warning")
         return _volta()
     db.session.add(InvestimentoUso(user_id=current_user.id, data=d, descricao=desc[:200], valor_planejado=v,
+                                   credito=request.form.get("tipo") == "credito",
                                    obs=(request.form.get("obs") or "").strip()[:300] or None))
     db.session.commit()
     return _volta()
@@ -191,6 +203,7 @@ def cronograma_salvar(uso_id):
         flash("Data, descrição e valor planejado são obrigatórios.", "warning")
         return _volta()
     u.data, u.descricao, u.valor_planejado = d, desc[:200], v
+    u.credito = request.form.get("tipo") == "credito"
     u.obs = (request.form.get("obs") or "").strip()[:300] or None
     u.executado = bool(request.form.get("executado"))
     if u.executado:

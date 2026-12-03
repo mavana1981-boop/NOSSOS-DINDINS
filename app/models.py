@@ -859,6 +859,7 @@ class InvestimentoUso(db.Model):
     data            = db.Column(db.Date, nullable=False)              # data planejada
     descricao       = db.Column(db.String(200), nullable=False)
     valor_planejado = db.Column(db.Numeric(14, 2), nullable=False)
+    credito         = db.Column(db.Boolean, nullable=False, default=False)  # True = entrada (soma ao saldo)
     executado       = db.Column(db.Boolean, nullable=False, default=False)
     valor_executado = db.Column(db.Numeric(14, 2))                    # quanto saiu de fato (vazio = igual ao planejado)
     data_execucao   = db.Column(db.Date)
