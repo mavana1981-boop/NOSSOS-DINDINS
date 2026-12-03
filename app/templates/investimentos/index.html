@@ -32,10 +32,11 @@
 <div class="card">Nenhum banco conectado. Conecte em <a href="{{ url_for('openfinance.index') }}">Open Finance</a> e
   autorize também os <b>investimentos</b> no Meu Pluggy; depois volte aqui e toque em Atualizar.</div>
 {% elif not n %}
-<div class="card">Ainda não chegou nenhuma posição de investimento. Toque em <b>Atualizar agora</b>.
-  Se continuar vazio, no Meu Pluggy confira se o compartilhamento do banco inclui <b>Investimentos</b>
-  (o consentimento do Open Finance é por tipo de dado) e renove a conexão em
-  <a href="{{ url_for('openfinance.index') }}">Open Finance</a>.</div>
+<div class="card">Ainda não chegou nenhuma posição de investimento. Toque em <b>Atualizar agora</b>: a mensagem no topo
+  mostra, para cada conexão, quais contas ela traz e quantos investimentos vieram.
+  <p class="mb-0" style="margin-top:8px">O app só enxerga os bancos que foram <b>compartilhados com ele</b> no Meu Pluggy — cada banco é uma conexão.
+  Se o banco dos investimentos (ex.: <b>Banco Sofisa</b>) não aparece entre as conexões, vá em
+  <a href="{{ url_for('openfinance.index') }}">Open Finance → Conectar banco</a>, escolha o Meu Pluggy e selecione esse banco.</p></div>
 {% else %}
 
 <div class="grid grid-4 mb-3" id="inv-kpis">
@@ -94,6 +95,16 @@
   <ul style="margin:8px 0 0;font-size:.85rem">{% for p in resgatados %}<li>{{ p.nome }} — {{ p.instituicao or '' }}</li>{% endfor %}</ul>
 </details>
 {% endif %}
+{% endif %}
+
+{% if conexoes %}
+<details class="card mb-3"{% if not n %} open{% endif %}><summary style="cursor:pointer;font-weight:600">Conexões do Open Finance ({{ conexoes|length }})</summary>
+  <table class="inv-tbl" style="margin-top:8px"><thead><tr><th>Conexão</th><th>Status</th><th>Última sincronização</th><th class="n">Investimentos</th></tr></thead><tbody>
+  {% for c in conexoes %}<tr><td>{{ c.nome }}</td><td>{{ c.status or '—' }}</td><td>{{ c.sync.strftime('%d/%m/%Y %H:%M') if c.sync else '—' }}</td><td class="n">{{ c.n }}</td></tr>{% endfor %}
+  </tbody></table>
+  <p class="text-dim" style="font-size:.8rem;margin:8px 0 0">Banco que não está aqui não é lido pelo app. Para incluir (ex.: Banco Sofisa):
+    <a href="{{ url_for('openfinance.index') }}">Open Finance → Conectar banco</a> → Meu Pluggy → selecione o banco.</p>
+</details>
 {% endif %}
 
 {% if hist|length >= 2 %}

@@ -59,11 +59,14 @@ def index():
     hist = [{"d": r.data.isoformat(), "v": float(r.total)} for r in
             InvestimentoSaldoDia.query.filter_by(user_id=uid).order_by(InvestimentoSaldoDia.data).all()]
     ult = max((p.atualizado_em for p in todos if p.atualizado_em), default=None)
+    conexoes = [{"nome": it.connector_name or "Conexão", "status": it.status, "sync": it.last_sync_at,
+                 "n": sum(1 for p in ativos if p.pluggy_item_id == it.id), "erro": it.last_error}
+                for it in PluggyItem.query.filter_by(user_id=uid).order_by(PluggyItem.created_at).all()]
     return render_template("investimentos/index.html", conectado=conectado, configurado=pluggy.configurado(),
                            total=total, aplicado=aplicado if com_aplic else None,
                            rendimento=rendimento if com_aplic else None, rent_12m=rent_12m, rent_mes=rent_mes,
                            alocacao=alocacao, grupos=grupos, vencimentos=vencimentos, resgatados=resgatados,
-                           hist=hist, ultima=ult, tipos=TIPOS, subtipos=SUBTIPOS, hoje=hoje, n=len(ativos))
+                           hist=hist, ultima=ult, conexoes=conexoes, tipos=TIPOS, subtipos=SUBTIPOS, hoje=hoje, n=len(ativos))
 
 
 @investimentos_bp.route("/atualizar", methods=["POST"])
