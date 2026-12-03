@@ -195,7 +195,15 @@ def atualizar_investimentos_usuario(user_id, relatorio=None):
     for item in PluggyItem.query.filter_by(user_id=user_id).all():
         try:
             n = sincronizar_investimentos(api_key, item)
-            relatorio.append({"tipo": "info", "texto": f"{item.connector_name or 'Conexão'}: {n} posição(ões) de investimento."})
+            # o que essa conexão traz (para saber de qual banco ela é)
+            try:
+                contas = _request("GET", "/accounts", api_key=api_key, params={"itemId": item.item_id}).get("results", [])
+                desc = ", ".join(sorted({(a.get("marketingName") or a.get("name") or a.get("type") or "?")[:40]
+                                         for a in contas})) or "nenhuma conta"
+            except PluggyError:
+                desc = "contas não consultadas"
+            relatorio.append({"tipo": "info", "texto":
+                f"{item.connector_name or 'Conexão'} ({desc}): {n} posição(ões) de investimento."})
             db.session.commit()
         except PluggyError as e:
             db.session.rollback()
