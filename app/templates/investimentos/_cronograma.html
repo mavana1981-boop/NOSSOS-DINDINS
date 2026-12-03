@@ -12,7 +12,7 @@
   .cr-tbl tr.edit td { background:var(--bg-elev); }
   .cr-form { display:flex; flex-wrap:wrap; gap:8px; align-items:flex-end; }
   .cr-form label { display:flex; flex-direction:column; font-size:.72rem; color:var(--text-dim); gap:3px; }
-  .cr-form input[type=text], .cr-form input[type=date] { padding:6px 8px; border:1px solid var(--border-strong); border-radius:7px; background:var(--bg); color:var(--text); font-size:.86rem; }
+  .cr-form input[type=text], .cr-form input[type=date], .cr-form select { padding:6px 8px; border:1px solid var(--border-strong); border-radius:7px; background:var(--bg); color:var(--text); font-size:.86rem; }
   .cr-btn { padding:4px 9px; font-size:.78rem; border-radius:7px; border:1px solid var(--border-strong); background:transparent; color:var(--text); cursor:pointer; white-space:nowrap; }
   .cr-btn.go { border-color:var(--green); color:var(--green); }
   .cr-btn.del { border-color:var(--red); color:var(--red); }
@@ -36,9 +36,10 @@
 
   <div class="cr-kpis">
     <div><b>{{ crono.partida|brl }}</b><span>saldo de partida</span></div>
-    <div><b>{{ crono.executado|brl }}</b><span>já executado</span></div>
+    <div><b>{{ crono.executado|brl }}</b><span>saídas já executadas</span></div>
+    {% if crono.entr_exec or crono.entr_pend %}<div><b class="pos">+{{ crono.entr_exec|brl }}</b><span>entradas recebidas{% if crono.entr_pend %} · +{{ crono.entr_pend|brl }} a receber{% endif %}</span></div>{% endif %}
     <div><b class="{{ 'neg' if crono.saldo_atual < 0 }}">{{ crono.saldo_atual|brl }}</b><span>saldo disponível agora</span></div>
-    <div><b>{{ crono.pendente|brl }}</b><span>planejado a executar</span></div>
+    <div><b>{{ crono.pendente|brl }}</b><span>saídas a executar</span></div>
     <div><b class="{{ 'neg' if crono.final < 0 else 'pos' }}">{{ crono.final|brl }}</b><span>sobra ao fim do cronograma</span></div>
   </div>
   <div class="cr-bar" title="Executado · planejado · sobra">
@@ -54,28 +55,30 @@
   {% if crono.final < 0 %}<p class="neg" style="font-size:.85rem;margin:0 0 8px">⚠️ O planejado passa do saldo em {{ (-crono.final)|brl }}.</p>{% endif %}
 
   <div class="inv-scroll"><table class="inv-tbl cr-tbl"><thead><tr>
-    <th>Data</th><th>Lançamento</th><th class="n">Planejado</th><th class="n">Executado</th><th class="n">Saldo após</th><th></th>
+    <th>Data</th><th>Lançamento</th><th>Tipo</th><th class="n">Planejado</th><th class="n">Executado</th><th class="n">Saldo após</th><th></th>
   </tr></thead><tbody>
   {% for l in crono.linhas %}{% set u = l.u %}
   <tr class="{{ 'ok' if u.executado }}{{ ' late' if l.atrasado }}" id="uso-{{ u.id }}">
     <td style="white-space:nowrap">{{ u.data.strftime('%d/%m/%Y') }}</td>
     <td class="desc"><b>{{ u.descricao }}</b>{% if u.obs %}<br><span class="text-dim" style="font-size:.74rem">{{ u.obs }}</span>{% endif %}
-      {% if u.executado %}<br><span class="cr-chip">✓ executado{% if u.data_execucao %} em {{ u.data_execucao.strftime('%d/%m') }}{% endif %}</span>{% endif %}</td>
-    <td class="n">{{ l.plan|brl }}</td>
-    <td class="n">{% if u.executado %}{{ l.real|brl }}{% if l.dif and (l.dif|abs) >= 0.01 %}<br><span class="{{ 'neg' if l.dif > 0 else 'pos' }}" style="font-size:.72rem">{{ '+' if l.dif > 0 }}{{ l.dif|brl }}</span>{% endif %}{% else %}—{% endif %}</td>
+      {% if u.executado %}<br><span class="cr-chip">✓ {{ 'recebido' if l.cred else 'executado' }}{% if u.data_execucao %} em {{ u.data_execucao.strftime('%d/%m') }}{% endif %}</span>{% endif %}</td>
+    <td>{% if l.cred %}<span class="cr-chip pos">↑ entrada</span>{% else %}<span class="cr-chip">↓ saída</span>{% endif %}</td>
+    <td class="n {{ 'pos' if l.cred }}">{{ '+' if l.cred }}{{ l.plan|brl }}</td>
+    <td class="n {{ 'pos' if l.cred }}">{% if u.executado %}{{ '+' if l.cred }}{{ l.real|brl }}{% if l.dif and (l.dif|abs) >= 0.01 %}<br><span class="{{ ('pos' if l.dif > 0 else 'neg') if l.cred else ('neg' if l.dif > 0 else 'pos') }}" style="font-size:.72rem">{{ '+' if l.dif > 0 }}{{ l.dif|brl }}</span>{% endif %}{% else %}—{% endif %}</td>
     <td class="n"><b class="{{ 'neg' if l.saldo < 0 }}">{{ l.saldo|brl }}</b></td>
     <td><div class="cr-acts">
       <form method="POST" action="{{ url_for('investimentos.cronograma_executar', uso_id=u.id) }}">
-        <button class="cr-btn {{ '' if u.executado else 'go' }}" type="submit">{{ 'Desfazer' if u.executado else '✓ Executar' }}</button></form>
+        <button class="cr-btn {{ '' if u.executado else 'go' }}" type="submit">{{ 'Desfazer' if u.executado else ('✓ Recebido' if l.cred else '✓ Executar') }}</button></form>
       <button class="cr-btn" type="button" onclick="crEdit({{ u.id }})">Editar</button>
       <form method="POST" action="{{ url_for('investimentos.cronograma_excluir', uso_id=u.id) }}" onsubmit="return confirm('Excluir este lançamento?')">
         <button class="cr-btn del" type="submit">Excluir</button></form>
     </div></td>
   </tr>
-  <tr class="edit" id="edit-{{ u.id }}" hidden><td colspan="6">
+  <tr class="edit" id="edit-{{ u.id }}" hidden><td colspan="7">
     <form method="POST" action="{{ url_for('investimentos.cronograma_salvar', uso_id=u.id) }}" class="cr-form">
       <label>Data<input type="date" name="data" value="{{ u.data.isoformat() }}" required></label>
       <label style="flex:1;min-width:180px">Descrição<input type="text" name="descricao" value="{{ u.descricao }}" maxlength="200" required></label>
+      <label>Tipo<select name="tipo"><option value="debito"{{ ' selected' if not l.cred }}>↓ Saída</option><option value="credito"{{ ' selected' if l.cred }}>↑ Entrada</option></select></label>
       <label>Planejado<input type="text" inputmode="decimal" name="valor" value="{{ ('%.2f'|format(l.plan))|replace('.', ',') }}" style="width:110px" required></label>
       <label style="flex-direction:row;align-items:center;gap:5px;color:var(--text)"><input type="checkbox" name="executado" value="1" {{ 'checked' if u.executado }}> executado</label>
       <label>Valor executado<input type="text" inputmode="decimal" name="valor_executado" value="{{ ('%.2f'|format(u.valor_executado|float))|replace('.', ',') if u.valor_executado is not none else '' }}" placeholder="= planejado" style="width:110px"></label>
@@ -86,13 +89,14 @@
     </form>
   </td></tr>
   {% else %}
-  <tr><td colspan="6" class="text-dim">Nenhum lançamento ainda. Adicione abaixo os usos planejados do dinheiro.</td></tr>
+  <tr><td colspan="7" class="text-dim">Nenhum lançamento ainda. Adicione abaixo as saídas e entradas planejadas.</td></tr>
   {% endfor %}
   </tbody></table></div>
 
   <form method="POST" action="{{ url_for('investimentos.cronograma_novo') }}" class="cr-form" style="margin-top:12px;border-top:1px solid var(--border);padding-top:12px">
     <label>Data<input type="date" name="data" value="{{ hoje.isoformat() }}" required></label>
-    <label style="flex:1;min-width:180px">Descrição<input type="text" name="descricao" maxlength="200" placeholder="Ex.: Liquidação consignado BB" required></label>
+    <label style="flex:1;min-width:180px">Descrição<input type="text" name="descricao" maxlength="200" placeholder="Ex.: Liquidação consignado BB / Resgate CDB / 13º" required></label>
+    <label>Tipo<select name="tipo"><option value="debito">↓ Saída</option><option value="credito">↑ Entrada</option></select></label>
     <label>Valor planejado<input type="text" inputmode="decimal" name="valor" placeholder="0,00" style="width:120px" required></label>
     <label style="flex:1;min-width:160px">Observação<input type="text" name="obs" maxlength="300"></label>
     <button class="btn btn-primary" type="submit">+ Adicionar</button>
