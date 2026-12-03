@@ -97,6 +97,113 @@ def list_credit_accounts(api_key, item_id):
     return resp.get("results", [])
 
 
+def list_investments(api_key, item_id):
+    """GET /investments do item (todas as páginas)."""
+    out, page = [], 1
+    while True:
+        resp = _request("GET", "/investments", api_key=api_key,
+                        params={"itemId": item_id, "pageSize": 200, "page": page})
+        out.extend(resp.get("results", []))
+        if page >= int(resp.get("totalPages") or 1):
+            return out
+        page += 1
+
+
+def _dec(v):
+    try:
+        return None if v is None else Decimal(str(round(float(v), 2)))
+    except (TypeError, ValueError):
+        return None
+
+
+def _taxa_txt(inv):
+    rate, rtype, fixed = inv.get("rate"), inv.get("rateType"), inv.get("fixedAnnualRate")
+    if rate is not None and rtype:
+        txt = f"{rate:g}% {rtype}"
+        if fixed:
+            txt += f" + {fixed:g}% a.a."
+        return txt[:80]
+    if fixed:
+        return f"{fixed:g}% a.a. (pré)"[:80]
+    if inv.get("annualRate") is not None:
+        return f"{inv['annualRate']:g}% a.a."
+    return None
+
+
+def sincronizar_investimentos(api_key, item):
+    """Atualiza as posições de investimento de um item. Devolve quantas posições vieram."""
+    from app import db
+    from app.models import PluggyInvestimento
+    lista = list_investments(api_key, item.item_id)
+    vistos = set()
+    for inv in lista:
+        iid = inv.get("id")
+        if not iid:
+            continue
+        vistos.add(iid)
+        p = PluggyInvestimento.query.filter_by(investment_id=iid).first()
+        if not p:
+            p = PluggyInvestimento(investment_id=iid, user_id=item.user_id, pluggy_item_id=item.id)
+            db.session.add(p)
+        venc = _data(inv.get("dueDate")) if inv.get("dueDate") else None
+        p.nome = (inv.get("name") or inv.get("code") or "Investimento")[:200]
+        p.tipo = (inv.get("type") or "")[:40] or None
+        p.subtipo = (inv.get("subtype") or "")[:60] or None
+        p.instituicao = ((inv.get("institution") or {}).get("name") or inv.get("issuer")
+                         or item.connector_name or "")[:120] or None
+        p.saldo = _dec(inv.get("balance") if inv.get("balance") is not None else inv.get("amount"))
+        p.bruto = _dec(inv.get("amount"))
+        p.aplicado = _dec(inv.get("amountOriginal"))
+        p.rendimento = _dec(inv.get("amountProfit"))
+        p.impostos = _dec((inv.get("taxes") or 0) + (inv.get("taxes2") or 0)) if (inv.get("taxes") or inv.get("taxes2")) else None
+        p.taxa_txt = _taxa_txt(inv)
+        p.vencimento = venc
+        p.rent_mes = inv.get("lastMonthRate")
+        p.rent_12m = inv.get("lastTwelveMonthsRate")
+        p.status = (inv.get("status") or "")[:20] or None
+        p.atualizado_em = datetime.utcnow()
+    # posições que sumiram da corretora/banco: resgatadas
+    for p in PluggyInvestimento.query.filter_by(pluggy_item_id=item.id).all():
+        if p.investment_id not in vistos and p.status != "TOTAL_WITHDRAWAL":
+            p.status = "TOTAL_WITHDRAWAL"
+            p.saldo = Decimal("0")
+    db.session.flush()
+    return len(lista)
+
+
+def registrar_saldo_investimentos(user_id):
+    """Guarda o total investido de hoje (uma linha por dia)."""
+    from app import db
+    from app.models import PluggyInvestimento, InvestimentoSaldoDia
+    total = sum(float(p.saldo or 0) for p in PluggyInvestimento.query.filter_by(user_id=user_id).all()
+                if p.status != "TOTAL_WITHDRAWAL")
+    hoje = date.today()
+    r = InvestimentoSaldoDia.query.filter_by(user_id=user_id, data=hoje).first()
+    if not r:
+        r = InvestimentoSaldoDia(user_id=user_id, data=hoje, total=0)
+        db.session.add(r)
+    r.total = Decimal(str(round(total, 2)))
+    db.session.commit()
+
+
+def atualizar_investimentos_usuario(user_id, relatorio=None):
+    """Só os investimentos de todas as conexões do usuário (botão Atualizar do menu Investimentos)."""
+    from app import db
+    from app.models import PluggyItem
+    relatorio = [] if relatorio is None else relatorio
+    api_key = get_api_key()
+    for item in PluggyItem.query.filter_by(user_id=user_id).all():
+        try:
+            n = sincronizar_investimentos(api_key, item)
+            relatorio.append({"tipo": "info", "texto": f"{item.connector_name or 'Conexão'}: {n} posição(ões) de investimento."})
+            db.session.commit()
+        except PluggyError as e:
+            db.session.rollback()
+            relatorio.append({"tipo": "erro", "texto": f"{item.connector_name or 'Conexão'}: {e}"})
+    registrar_saldo_investimentos(user_id)
+    return relatorio
+
+
 def list_transactions(api_key, account_id, date_from, date_to):
     """Todas as transações da conta no período.
 
@@ -401,6 +508,10 @@ def sincronizar_usuario(user_id, relatorio=None):
                         link=f"/cartoes/{link.card_id}/lote/{batch_id}/revisao",
                         tag=f"openfinance-{link.card_id}",
                     )
+            try:
+                sincronizar_investimentos(api_key, item)
+            except PluggyError as e:
+                relatorio.append({"tipo": "aviso", "texto": f"{item.connector_name or 'Conexão'}: investimentos não vieram ({e})"})
             item.last_sync_at = datetime.utcnow()
             item.last_error = None
         except PluggyError as e:
@@ -409,6 +520,11 @@ def sincronizar_usuario(user_id, relatorio=None):
             relatorio.append({"tipo": "erro", "texto": f"{item.connector_name or 'Conexão'}: {e}"})
             print(f"[pluggy] item {item.item_id}: {e}")
         db.session.commit()
+    try:
+        registrar_saldo_investimentos(user_id)
+    except Exception as e:
+        db.session.rollback()
+        print(f"[pluggy] saldo de investimentos: {e}")
     return resultados
 
 

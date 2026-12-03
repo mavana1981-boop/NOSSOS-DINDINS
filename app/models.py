@@ -804,3 +804,38 @@ class DdcContrato(db.Model):
     posicao     = db.Column(db.Date, nullable=False)
     dados       = db.Column(db.Text, nullable=False)     # JSON de app.ddc_bb.ler_ddc
     created_at  = db.Column(db.DateTime, default=datetime.utcnow)
+
+
+# ── Investimentos (Open Finance / Pluggy) ──
+class PluggyInvestimento(db.Model):
+    """Posição de um investimento vinda da Pluggy (GET /investments), atualizada a cada sincronização."""
+    __tablename__ = "pluggy_investimentos"
+    id             = db.Column(db.Integer, primary_key=True)
+    user_id        = db.Column(db.Integer, db.ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    pluggy_item_id = db.Column(db.Integer, db.ForeignKey("pluggy_items.id", ondelete="CASCADE"), nullable=False)
+    investment_id  = db.Column(db.String(64), unique=True, nullable=False)
+    nome           = db.Column(db.String(200))
+    tipo           = db.Column(db.String(40))       # FIXED_INCOME, MUTUAL_FUND, SECURITY, EQUITY, ETF, COE, OTHER
+    subtipo        = db.Column(db.String(60))
+    instituicao    = db.Column(db.String(120))
+    saldo          = db.Column(db.Numeric(14, 2))  # líquido (balance)
+    bruto          = db.Column(db.Numeric(14, 2))  # amount
+    aplicado       = db.Column(db.Numeric(14, 2))  # amountOriginal
+    rendimento     = db.Column(db.Numeric(14, 2))  # amountProfit
+    impostos       = db.Column(db.Numeric(14, 2))
+    taxa_txt       = db.Column(db.String(80))
+    vencimento     = db.Column(db.Date)
+    rent_mes       = db.Column(db.Float)
+    rent_12m       = db.Column(db.Float)
+    status         = db.Column(db.String(20))
+    atualizado_em  = db.Column(db.DateTime, default=datetime.utcnow)
+
+
+class InvestimentoSaldoDia(db.Model):
+    """Total investido do usuário por dia (histórico para o gráfico de evolução)."""
+    __tablename__ = "investimento_saldo_dia"
+    id      = db.Column(db.Integer, primary_key=True)
+    user_id = db.Column(db.Integer, db.ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    data    = db.Column(db.Date, nullable=False)
+    total   = db.Column(db.Numeric(14, 2), nullable=False)
+    __table_args__ = (db.UniqueConstraint("user_id", "data", name="uq_invest_saldo_dia"),)
