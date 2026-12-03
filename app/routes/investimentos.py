@@ -1,12 +1,14 @@
 """Menu Investimentos: posições que chegam pela Pluggy (Open Finance)."""
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
+from decimal import Decimal, InvalidOperation
 
-from flask import Blueprint, flash, redirect, render_template, url_for
+from flask import Blueprint, flash, redirect, render_template, request, url_for
 from flask_login import current_user, login_required
 
 from app import db
 from app import pluggy
-from app.models import InvestimentoSaldoDia, PluggyInvestimento, PluggyItem
+from app.models import (InvestimentoCronogramaCfg, InvestimentoSaldoDia, InvestimentoUso,
+                        PluggyInvestimento, PluggyItem)
 
 investimentos_bp = Blueprint("investimentos", __name__)
 
@@ -22,6 +24,59 @@ SUBTIPOS = {"CDB": "CDB", "LCI": "LCI", "LCA": "LCA", "LC": "LC", "CRI": "CRI", 
 
 def _f(v):
     return float(v) if v is not None else None
+
+
+def _valor(txt):
+    """Converte '1.234,56', '1234.56' ou 'R$ 1.234' em Decimal (None se vazio/inválido)."""
+    t = (txt or "").replace("R$", "").replace(" ", "").strip()
+    if not t:
+        return None
+    if "," in t:
+        t = t.replace(".", "").replace(",", ".")
+    try:
+        v = Decimal(t)
+    except InvalidOperation:
+        return None
+    return v.quantize(Decimal("0.01"))
+
+
+def _data(txt):
+    try:
+        return datetime.strptime((txt or "").strip(), "%Y-%m-%d").date()
+    except ValueError:
+        return None
+
+
+def _cronograma(uid, total_pluggy):
+    """Lançamentos em ordem de data com o saldo corrente: cada uso consome o valor executado (se já saiu)
+    ou o planejado (se ainda vai sair). Saldo atual = partida − executados."""
+    cfg = InvestimentoCronogramaCfg.query.filter_by(user_id=uid).first()
+    partida = _f(cfg.saldo_inicial) if cfg else total_pluggy
+    usos = (InvestimentoUso.query.filter_by(user_id=uid)
+            .order_by(InvestimentoUso.data, InvestimentoUso.id).all())
+    hoje = date.today()
+    linhas, corrente, exec_total, pend_total = [], partida, 0.0, 0.0
+    for u in usos:
+        plan = _f(u.valor_planejado) or 0
+        real = (_f(u.valor_executado) if u.valor_executado is not None else plan) if u.executado else None
+        consumo = real if u.executado else plan
+        corrente -= consumo
+        if u.executado:
+            exec_total += real
+        else:
+            pend_total += plan
+        linhas.append({"u": u, "plan": plan, "real": real, "saldo": corrente,
+                       "dif": (real - plan) if u.executado else None,
+                       "atrasado": (not u.executado) and u.data < hoje})
+    saldo_atual = partida - exec_total
+    final = partida - exec_total - pend_total
+    base = partida if partida and partida > 0 else 1
+    return {"definido": cfg is not None, "partida": partida, "linhas": linhas,
+            "executado": exec_total, "pendente": pend_total, "saldo_atual": saldo_atual, "final": final,
+            "pct_exec": max(0, min(100, exec_total / base * 100)),
+            "pct_pend": max(0, min(100 - min(100, exec_total / base * 100), pend_total / base * 100)),
+            "atrasados": sum(1 for l in linhas if l["atrasado"]),
+            "prox": next((l for l in linhas if not l["u"].executado), None)}
 
 
 @investimentos_bp.route("/")
@@ -66,7 +121,8 @@ def index():
                            total=total, aplicado=aplicado if com_aplic else None,
                            rendimento=rendimento if com_aplic else None, rent_12m=rent_12m, rent_mes=rent_mes,
                            alocacao=alocacao, grupos=grupos, vencimentos=vencimentos, resgatados=resgatados,
-                           hist=hist, ultima=ult, conexoes=conexoes, tipos=TIPOS, subtipos=SUBTIPOS, hoje=hoje, n=len(ativos))
+                           hist=hist, ultima=ult, conexoes=conexoes, tipos=TIPOS, subtipos=SUBTIPOS, hoje=hoje, n=len(ativos),
+                           crono=_cronograma(uid, total))
 
 
 @investimentos_bp.route("/atualizar", methods=["POST"])
@@ -80,3 +136,89 @@ def atualizar():
         db.session.rollback()
         flash(f"Não consegui atualizar: {e}", "warning")
     return redirect(url_for("investimentos.index"))
+
+
+# ── Cronograma de uso do dinheiro ─────────────────────────────────────────────
+def _volta():
+    return redirect(url_for("investimentos.index") + "#cronograma")
+
+
+@investimentos_bp.route("/cronograma/saldo", methods=["POST"])
+@login_required
+def cronograma_saldo():
+    uid = current_user.id
+    if request.form.get("usar_total"):
+        v = Decimal(str(sum(_f(p.saldo) or 0 for p in PluggyInvestimento.query.filter_by(user_id=uid).all()
+                            if p.status != "TOTAL_WITHDRAWAL"))).quantize(Decimal("0.01"))
+    else:
+        v = _valor(request.form.get("saldo_inicial"))
+    if v is None:
+        flash("Informe um saldo de partida válido.", "warning")
+        return _volta()
+    cfg = InvestimentoCronogramaCfg.query.filter_by(user_id=uid).first()
+    if not cfg:
+        cfg = InvestimentoCronogramaCfg(user_id=uid)
+        db.session.add(cfg)
+    cfg.saldo_inicial = v
+    db.session.commit()
+    flash("Saldo de partida do cronograma atualizado.", "info")
+    return _volta()
+
+
+@investimentos_bp.route("/cronograma/novo", methods=["POST"])
+@login_required
+def cronograma_novo():
+    d, desc, v = _data(request.form.get("data")), (request.form.get("descricao") or "").strip(), _valor(request.form.get("valor"))
+    if not d or not desc or v is None or v <= 0:
+        flash("Preencha data, descrição e um valor maior que zero.", "warning")
+        return _volta()
+    db.session.add(InvestimentoUso(user_id=current_user.id, data=d, descricao=desc[:200], valor_planejado=v,
+                                   obs=(request.form.get("obs") or "").strip()[:300] or None))
+    db.session.commit()
+    return _volta()
+
+
+def _meu(uso_id):
+    return InvestimentoUso.query.filter_by(id=uso_id, user_id=current_user.id).first_or_404()
+
+
+@investimentos_bp.route("/cronograma/<int:uso_id>/salvar", methods=["POST"])
+@login_required
+def cronograma_salvar(uso_id):
+    u = _meu(uso_id)
+    d, desc, v = _data(request.form.get("data")), (request.form.get("descricao") or "").strip(), _valor(request.form.get("valor"))
+    if not d or not desc or v is None or v <= 0:
+        flash("Data, descrição e valor planejado são obrigatórios.", "warning")
+        return _volta()
+    u.data, u.descricao, u.valor_planejado = d, desc[:200], v
+    u.obs = (request.form.get("obs") or "").strip()[:300] or None
+    u.executado = bool(request.form.get("executado"))
+    if u.executado:
+        u.valor_executado = _valor(request.form.get("valor_executado"))
+        u.data_execucao = _data(request.form.get("data_execucao")) or u.data_execucao or date.today()
+    else:
+        u.valor_executado, u.data_execucao = None, None
+    db.session.commit()
+    return _volta()
+
+
+@investimentos_bp.route("/cronograma/<int:uso_id>/executar", methods=["POST"])
+@login_required
+def cronograma_executar(uso_id):
+    u = _meu(uso_id)
+    if u.executado:
+        u.executado, u.valor_executado, u.data_execucao = False, None, None
+    else:
+        u.executado = True
+        u.valor_executado = _valor(request.form.get("valor_executado"))
+        u.data_execucao = date.today()
+    db.session.commit()
+    return _volta()
+
+
+@investimentos_bp.route("/cronograma/<int:uso_id>/excluir", methods=["POST"])
+@login_required
+def cronograma_excluir(uso_id):
+    db.session.delete(_meu(uso_id))
+    db.session.commit()
+    return _volta()
