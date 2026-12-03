@@ -28,6 +28,8 @@
   {% endif %}
 </div>
 
+{% include 'investimentos/_cronograma.html' %}
+
 {% if not conectado %}
 <div class="card">Nenhum banco conectado. Conecte em <a href="{{ url_for('openfinance.index') }}">Open Finance</a> e
   autorize também os <b>investimentos</b> no Meu Pluggy; depois volte aqui e toque em Atualizar.</div>

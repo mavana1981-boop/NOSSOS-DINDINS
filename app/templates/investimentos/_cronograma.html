@@ -1,0 +1,101 @@
+{# Cronograma de uso do dinheiro investido — lançamentos editáveis; o saldo baixa conforme são executados. #}
+<style>
+  .cr-kpis { display:grid; grid-template-columns:repeat(auto-fit,minmax(150px,1fr)); gap:10px; margin:10px 0 12px; }
+  .cr-kpis div { background:var(--bg-elev); border-radius:10px; padding:9px 12px; }
+  .cr-kpis b { display:block; font-size:1.2rem; white-space:nowrap; font-variant-numeric:tabular-nums; }
+  .cr-kpis span { font-size:.74rem; color:var(--text-dim); }
+  .cr-bar { display:flex; height:12px; border-radius:6px; overflow:hidden; background:var(--bg-elev); margin:4px 0 6px; }
+  .cr-bar span { display:block; height:100%; }
+  .cr-tbl tr.ok td { color:var(--text-dim); }
+  .cr-tbl tr.ok td.desc b { text-decoration:line-through; text-decoration-thickness:1px; }
+  .cr-tbl tr.late td:first-child { box-shadow:inset 3px 0 0 var(--red); }
+  .cr-tbl tr.edit td { background:var(--bg-elev); }
+  .cr-form { display:flex; flex-wrap:wrap; gap:8px; align-items:flex-end; }
+  .cr-form label { display:flex; flex-direction:column; font-size:.72rem; color:var(--text-dim); gap:3px; }
+  .cr-form input[type=text], .cr-form input[type=date] { padding:6px 8px; border:1px solid var(--border-strong); border-radius:7px; background:var(--bg); color:var(--text); font-size:.86rem; }
+  .cr-btn { padding:4px 9px; font-size:.78rem; border-radius:7px; border:1px solid var(--border-strong); background:transparent; color:var(--text); cursor:pointer; white-space:nowrap; }
+  .cr-btn.go { border-color:var(--green); color:var(--green); }
+  .cr-btn.del { border-color:var(--red); color:var(--red); }
+  .cr-acts { display:flex; gap:5px; justify-content:flex-end; flex-wrap:wrap; }
+  .cr-chip { display:inline-block; font-size:.7rem; padding:1px 7px; border-radius:9px; background:var(--bg-elev); }
+</style>
+
+<div class="card mb-3" id="cronograma">
+  <div class="flex-between" style="flex-wrap:wrap;gap:8px">
+    <h3 style="margin:0">🗓️ Cronograma de uso do dinheiro</h3>
+    <form method="POST" action="{{ url_for('investimentos.cronograma_saldo') }}" class="cr-form">
+      <label>Saldo de partida
+        <input type="text" inputmode="decimal" name="saldo_inicial" value="{{ ('%.2f'|format(crono.partida or 0))|replace('.', ',') }}" style="width:130px"></label>
+      <button class="cr-btn" type="submit">Salvar</button>
+      {% if n %}<button class="cr-btn" type="submit" name="usar_total" value="1" title="Usa o total líquido que veio da Pluggy">Usar total atual ({{ total|brl }})</button>{% endif %}
+    </form>
+  </div>
+  {% if not crono.definido %}
+  <p class="text-dim" style="font-size:.8rem;margin:6px 0 0">O saldo de partida ainda não foi salvo — por enquanto o cronograma parte do total investido atual. Salve um valor para fixá-lo.</p>
+  {% endif %}
+
+  <div class="cr-kpis">
+    <div><b>{{ crono.partida|brl }}</b><span>saldo de partida</span></div>
+    <div><b>{{ crono.executado|brl }}</b><span>já executado</span></div>
+    <div><b class="{{ 'neg' if crono.saldo_atual < 0 }}">{{ crono.saldo_atual|brl }}</b><span>saldo disponível agora</span></div>
+    <div><b>{{ crono.pendente|brl }}</b><span>planejado a executar</span></div>
+    <div><b class="{{ 'neg' if crono.final < 0 else 'pos' }}">{{ crono.final|brl }}</b><span>sobra ao fim do cronograma</span></div>
+  </div>
+  <div class="cr-bar" title="Executado · planejado · sobra">
+    <span style="width:{{ crono.pct_exec }}%;background:#d97757"></span>
+    <span style="width:{{ crono.pct_pend }}%;background:#c9a227"></span>
+    <span style="flex:1;background:#7ea66b"></span>
+  </div>
+  <div class="inv-leg" style="margin-bottom:10px">
+    <span><i style="background:#d97757"></i>executado</span><span><i style="background:#c9a227"></i>planejado</span><span><i style="background:#7ea66b"></i>sobra</span>
+    {% if crono.prox %}<span>Próximo: <b>{{ crono.prox.u.descricao }}</b> em {{ crono.prox.u.data.strftime('%d/%m/%Y') }} ({{ crono.prox.plan|brl }})</span>{% endif %}
+    {% if crono.atrasados %}<span class="neg">{{ crono.atrasados }} lançamento(s) com data passada ainda não executado(s)</span>{% endif %}
+  </div>
+  {% if crono.final < 0 %}<p class="neg" style="font-size:.85rem;margin:0 0 8px">⚠️ O planejado passa do saldo em {{ (-crono.final)|brl }}.</p>{% endif %}
+
+  <div class="inv-scroll"><table class="inv-tbl cr-tbl"><thead><tr>
+    <th>Data</th><th>Lançamento</th><th class="n">Planejado</th><th class="n">Executado</th><th class="n">Saldo após</th><th></th>
+  </tr></thead><tbody>
+  {% for l in crono.linhas %}{% set u = l.u %}
+  <tr class="{{ 'ok' if u.executado }}{{ ' late' if l.atrasado }}" id="uso-{{ u.id }}">
+    <td style="white-space:nowrap">{{ u.data.strftime('%d/%m/%Y') }}</td>
+    <td class="desc"><b>{{ u.descricao }}</b>{% if u.obs %}<br><span class="text-dim" style="font-size:.74rem">{{ u.obs }}</span>{% endif %}
+      {% if u.executado %}<br><span class="cr-chip">✓ executado{% if u.data_execucao %} em {{ u.data_execucao.strftime('%d/%m') }}{% endif %}</span>{% endif %}</td>
+    <td class="n">{{ l.plan|brl }}</td>
+    <td class="n">{% if u.executado %}{{ l.real|brl }}{% if l.dif and (l.dif|abs) >= 0.01 %}<br><span class="{{ 'neg' if l.dif > 0 else 'pos' }}" style="font-size:.72rem">{{ '+' if l.dif > 0 }}{{ l.dif|brl }}</span>{% endif %}{% else %}—{% endif %}</td>
+    <td class="n"><b class="{{ 'neg' if l.saldo < 0 }}">{{ l.saldo|brl }}</b></td>
+    <td><div class="cr-acts">
+      <form method="POST" action="{{ url_for('investimentos.cronograma_executar', uso_id=u.id) }}">
+        <button class="cr-btn {{ '' if u.executado else 'go' }}" type="submit">{{ 'Desfazer' if u.executado else '✓ Executar' }}</button></form>
+      <button class="cr-btn" type="button" onclick="crEdit({{ u.id }})">Editar</button>
+      <form method="POST" action="{{ url_for('investimentos.cronograma_excluir', uso_id=u.id) }}" onsubmit="return confirm('Excluir este lançamento?')">
+        <button class="cr-btn del" type="submit">Excluir</button></form>
+    </div></td>
+  </tr>
+  <tr class="edit" id="edit-{{ u.id }}" hidden><td colspan="6">
+    <form method="POST" action="{{ url_for('investimentos.cronograma_salvar', uso_id=u.id) }}" class="cr-form">
+      <label>Data<input type="date" name="data" value="{{ u.data.isoformat() }}" required></label>
+      <label style="flex:1;min-width:180px">Descrição<input type="text" name="descricao" value="{{ u.descricao }}" maxlength="200" required></label>
+      <label>Planejado<input type="text" inputmode="decimal" name="valor" value="{{ ('%.2f'|format(l.plan))|replace('.', ',') }}" style="width:110px" required></label>
+      <label style="flex-direction:row;align-items:center;gap:5px;color:var(--text)"><input type="checkbox" name="executado" value="1" {{ 'checked' if u.executado }}> executado</label>
+      <label>Valor executado<input type="text" inputmode="decimal" name="valor_executado" value="{{ ('%.2f'|format(u.valor_executado|float))|replace('.', ',') if u.valor_executado is not none else '' }}" placeholder="= planejado" style="width:110px"></label>
+      <label>Data execução<input type="date" name="data_execucao" value="{{ u.data_execucao.isoformat() if u.data_execucao else '' }}"></label>
+      <label style="flex:1;min-width:160px">Observação<input type="text" name="obs" value="{{ u.obs or '' }}" maxlength="300"></label>
+      <button class="cr-btn go" type="submit">Salvar</button>
+      <button class="cr-btn" type="button" onclick="crEdit({{ u.id }})">Cancelar</button>
+    </form>
+  </td></tr>
+  {% else %}
+  <tr><td colspan="6" class="text-dim">Nenhum lançamento ainda. Adicione abaixo os usos planejados do dinheiro.</td></tr>
+  {% endfor %}
+  </tbody></table></div>
+
+  <form method="POST" action="{{ url_for('investimentos.cronograma_novo') }}" class="cr-form" style="margin-top:12px;border-top:1px solid var(--border);padding-top:12px">
+    <label>Data<input type="date" name="data" value="{{ hoje.isoformat() }}" required></label>
+    <label style="flex:1;min-width:180px">Descrição<input type="text" name="descricao" maxlength="200" placeholder="Ex.: Liquidação consignado BB" required></label>
+    <label>Valor planejado<input type="text" inputmode="decimal" name="valor" placeholder="0,00" style="width:120px" required></label>
+    <label style="flex:1;min-width:160px">Observação<input type="text" name="obs" maxlength="300"></label>
+    <button class="btn btn-primary" type="submit">+ Adicionar</button>
+  </form>
+</div>
+<script>function crEdit(id){const r=document.getElementById('edit-'+id);r.hidden=!r.hidden;}</script>

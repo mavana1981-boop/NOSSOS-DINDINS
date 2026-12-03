@@ -839,3 +839,28 @@ class InvestimentoSaldoDia(db.Model):
     data    = db.Column(db.Date, nullable=False)
     total   = db.Column(db.Numeric(14, 2), nullable=False)
     __table_args__ = (db.UniqueConstraint("user_id", "data", name="uq_invest_saldo_dia"),)
+
+
+class InvestimentoCronogramaCfg(db.Model):
+    """Saldo de partida do cronograma de uso do dinheiro investido (um por usuário)."""
+    __tablename__ = "investimento_cronograma_cfg"
+    id            = db.Column(db.Integer, primary_key=True)
+    user_id       = db.Column(db.Integer, db.ForeignKey("users.id", ondelete="CASCADE"), nullable=False, unique=True)
+    saldo_inicial = db.Column(db.Numeric(14, 2), nullable=False, default=0)
+    atualizado_em = db.Column(db.DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+
+
+class InvestimentoUso(db.Model):
+    """Lançamento do cronograma de uso do dinheiro investido: um gasto planejado que, quando executado,
+    baixa o saldo disponível do cronograma."""
+    __tablename__ = "investimento_usos"
+    id              = db.Column(db.Integer, primary_key=True)
+    user_id         = db.Column(db.Integer, db.ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    data            = db.Column(db.Date, nullable=False)              # data planejada
+    descricao       = db.Column(db.String(200), nullable=False)
+    valor_planejado = db.Column(db.Numeric(14, 2), nullable=False)
+    executado       = db.Column(db.Boolean, nullable=False, default=False)
+    valor_executado = db.Column(db.Numeric(14, 2))                    # quanto saiu de fato (vazio = igual ao planejado)
+    data_execucao   = db.Column(db.Date)
+    obs             = db.Column(db.String(300))
+    criado_em       = db.Column(db.DateTime, default=datetime.utcnow)
