@@ -1,0 +1,117 @@
+{% extends "base.html" %}
+{% block title %}Investimentos{% endblock %}
+{% block content %}
+<style>
+  .inv-bar { display:flex; height:14px; border-radius:7px; overflow:hidden; background:var(--bg-elev); margin:8px 0 12px; }
+  .inv-bar span { display:block; height:100%; }
+  .inv-leg { display:flex; flex-wrap:wrap; gap:6px 18px; font-size:.82rem; }
+  .inv-leg i { display:inline-block; width:10px; height:10px; border-radius:3px; margin-right:6px; vertical-align:middle; }
+  .inv-tbl { width:100%; border-collapse:collapse; font-size:.86rem; }
+  .inv-tbl th { text-align:left; font-size:.7rem; text-transform:uppercase; letter-spacing:.06em; color:var(--text-faint); border-bottom:1px solid var(--border-strong); padding:7px 9px; }
+  .inv-tbl td { border-bottom:1px solid var(--border); padding:8px 9px; vertical-align:top; }
+  .inv-tbl .n { text-align:right; white-space:nowrap; font-variant-numeric:tabular-nums; }
+  .inv-scroll { overflow-x:auto; }
+  .pos { color:var(--green); } .neg { color:var(--red); }
+  .inv-fig { position:relative; height:220px; } .inv-fig svg { position:absolute; inset:0; width:100%; height:100%; }
+  #inv-kpis .stat b { display:block; font-size:1.5rem; font-weight:700; line-height:1.15; white-space:nowrap; }
+  #inv-kpis .stat span { font-size:.78rem; color:var(--text-dim); }
+  .main, .card { min-width:0; }
+</style>
+
+<div class="page-header">
+  <div class="page-title-wrap">
+    <h1>📈 Investimentos</h1>
+    <p>Posições que chegam pelo Open Finance (Pluggy).{% if ultima %} Atualizado em {{ ultima.strftime('%d/%m/%Y %H:%M') }} UTC.{% endif %}</p>
+  </div>
+  {% if conectado %}
+  <form method="POST" action="{{ url_for('investimentos.atualizar') }}"><button class="btn btn-primary" type="submit">Atualizar agora</button></form>
+  {% endif %}
+</div>
+
+{% if not conectado %}
+<div class="card">Nenhum banco conectado. Conecte em <a href="{{ url_for('openfinance.index') }}">Open Finance</a> e
+  autorize também os <b>investimentos</b> no Meu Pluggy; depois volte aqui e toque em Atualizar.</div>
+{% elif not n %}
+<div class="card">Ainda não chegou nenhuma posição de investimento. Toque em <b>Atualizar agora</b>.
+  Se continuar vazio, no Meu Pluggy confira se o compartilhamento do banco inclui <b>Investimentos</b>
+  (o consentimento do Open Finance é por tipo de dado) e renove a conexão em
+  <a href="{{ url_for('openfinance.index') }}">Open Finance</a>.</div>
+{% else %}
+
+<div class="grid grid-4 mb-3" id="inv-kpis">
+  <div class="stat"><b>{{ total|brl }}</b><span>total investido (líquido) · {{ n }} posição(ões)</span></div>
+  <div class="stat"><b>{{ aplicado|brl if aplicado is not none else '—' }}</b><span>valor aplicado</span></div>
+  <div class="stat"><b class="{{ 'pos' if (rendimento or 0) >= 0 else 'neg' }}">{{ rendimento|brl if rendimento is not none else '—' }}</b>
+    <span>rendimento{% if rendimento is not none and aplicado %} · {{ ('%.1f'|format(rendimento / aplicado * 100))|replace('.', ',') }}%{% endif %}</span></div>
+  <div class="stat"><b>{{ ('%.2f'|format(rent_12m))|replace('.', ',') ~ '%' if rent_12m is not none else '—' }}</b>
+    <span>rentabilidade 12 meses (média ponderada){% if rent_mes is not none %} · mês: {{ ('%.2f'|format(rent_mes))|replace('.', ',') }}%{% endif %}</span></div>
+</div>
+
+<div class="card mb-3">
+  <h3 style="margin-top:0">Alocação por tipo</h3>
+  {% set cores = ['#7ea66b','#d97757','#c9a227','#6b8fd6','#b06bd6','#4fb0a6','#a0a0a0'] %}
+  <div class="inv-bar">{% for a in alocacao %}<span style="width:{{ a.pct }}%;background:{{ cores[loop.index0 % 7] }}" title="{{ a.nome }}"></span>{% endfor %}</div>
+  <div class="inv-leg">{% for a in alocacao %}<span><i style="background:{{ cores[loop.index0 % 7] }}"></i>{{ a.nome }} — <b>{{ a.valor|brl }}</b> ({{ ('%.1f'|format(a.pct))|replace('.', ',') }}%)</span>{% endfor %}</div>
+</div>
+
+{% if hist|length >= 2 %}
+<div class="card mb-3">
+  <h3 style="margin-top:0">Evolução do total</h3>
+  <div class="inv-fig"><svg id="inv-chart" role="img" aria-label="Evolução do total investido"></svg></div>
+</div>
+{% endif %}
+
+{% if vencimentos %}
+<div class="card mb-3">
+  <h3 style="margin-top:0">Vencimentos nos próximos 12 meses</h3>
+  <div class="inv-scroll"><table class="inv-tbl"><thead><tr><th>Vencimento</th><th>Investimento</th><th>Instituição</th><th class="n">Saldo</th></tr></thead><tbody>
+  {% for p in vencimentos %}<tr><td><b>{{ p.vencimento.strftime('%d/%m/%Y') }}</b> <span class="text-dim" style="font-size:.75rem">({{ (p.vencimento - hoje).days }} dias)</span></td><td>{{ p.nome }}</td><td>{{ p.instituicao or '—' }}</td><td class="n">{{ p.saldo|brl }}</td></tr>{% endfor %}
+  </tbody></table></div>
+</div>
+{% endif %}
+
+{% for inst, lista in grupos %}
+<div class="card mb-3">
+  <div class="flex-between"><h3 style="margin:0">{{ inst }}</h3><b>{{ lista|sum(attribute='saldo')|brl }}</b></div>
+  <div class="inv-scroll"><table class="inv-tbl" style="margin-top:8px"><thead><tr><th>Investimento</th><th>Tipo</th><th>Taxa</th><th>Vencimento</th><th class="n">Aplicado</th><th class="n">Saldo</th><th class="n">Rendimento</th><th class="n">Mês</th><th class="n">12 meses</th></tr></thead><tbody>
+  {% for p in lista %}
+  <tr><td><b>{{ p.nome }}</b></td>
+    <td>{{ subtipos.get(p.subtipo, tipos.get(p.tipo, p.tipo or '—')) }}</td>
+    <td>{{ p.taxa_txt or '—' }}</td>
+    <td>{{ p.vencimento.strftime('%d/%m/%Y') if p.vencimento else '—' }}</td>
+    <td class="n">{{ p.aplicado|brl if p.aplicado is not none else '—' }}</td>
+    <td class="n"><b>{{ p.saldo|brl }}</b>{% if p.impostos %}<br><span class="text-dim" style="font-size:.72rem">IR/IOF {{ p.impostos|brl }}</span>{% endif %}</td>
+    <td class="n {{ 'pos' if (p.rendimento or 0) >= 0 else 'neg' }}">{{ p.rendimento|brl if p.rendimento is not none else '—' }}</td>
+    <td class="n">{{ ('%.2f'|format(p.rent_mes))|replace('.', ',') ~ '%' if p.rent_mes is not none else '—' }}</td>
+    <td class="n">{{ ('%.2f'|format(p.rent_12m))|replace('.', ',') ~ '%' if p.rent_12m is not none else '—' }}</td></tr>
+  {% endfor %}
+  </tbody></table></div>
+</div>
+{% endfor %}
+
+{% if resgatados %}
+<details class="card mb-3"><summary style="cursor:pointer;font-weight:600">Resgatados / sem saldo ({{ resgatados|length }})</summary>
+  <ul style="margin:8px 0 0;font-size:.85rem">{% for p in resgatados %}<li>{{ p.nome }} — {{ p.instituicao or '' }}</li>{% endfor %}</ul>
+</details>
+{% endif %}
+{% endif %}
+
+{% if hist|length >= 2 %}
+<script type="application/json" id="inv-hist">{{ hist|tojson }}</script>
+<script>
+{
+  const H=JSON.parse(document.getElementById('inv-hist').textContent);const svg=document.getElementById('inv-chart');
+  const brl=v=>'R$ '+Math.round(v).toLocaleString('pt-BR');
+  function draw(){const W=svg.clientWidth||600,Hh=svg.clientHeight||220,pl=70,pr=10,pt=10,pb=26;
+    const xs=H.map(h=>new Date(h.d).getTime()),vs=H.map(h=>h.v);const x0=Math.min(...xs),x1=Math.max(...xs),lo=Math.min(...vs)*0.98,hi=Math.max(...vs)*1.02;
+    const X=t=>pl+(x1>x0?(t-x0)/(x1-x0):0.5)*(W-pl-pr),Y=v=>pt+(1-(v-lo)/((hi-lo)||1))*(Hh-pt-pb);
+    let g='';for(let k=0;k<=3;k++){const v=lo+(hi-lo)*k/3;g+=`<line x1="${pl}" x2="${W-pr}" y1="${Y(v)}" y2="${Y(v)}" stroke="var(--border)"/><text x="${pl-6}" y="${Y(v)+4}" font-size="11" text-anchor="end" fill="var(--text-faint)">${brl(v)}</text>`}
+    const a=H[0].d.split('-'),b=H[H.length-1].d.split('-');
+    g+=`<text x="${pl}" y="${Hh-6}" font-size="11" fill="var(--text-faint)">${a[2]}/${a[1]}/${a[0]}</text><text x="${W-pr}" y="${Hh-6}" font-size="11" text-anchor="end" fill="var(--text-faint)">${b[2]}/${b[1]}/${b[0]}</text>`;
+    svg.innerHTML=g+`<path d="M${H.map(h=>X(new Date(h.d).getTime()).toFixed(1)+','+Y(h.v).toFixed(1)).join('L')}" fill="none" stroke="var(--green)" stroke-width="3"/>`;
+    svg.setAttribute('viewBox',`0 0 ${W} ${Hh}`)}
+  new ResizeObserver(draw).observe(svg);draw();
+}
+</script>
+{% endif %}
+{% endblock %}

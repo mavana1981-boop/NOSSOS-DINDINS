@@ -69,6 +69,8 @@ def create_app():
     app.register_blueprint(carteira_bp, url_prefix="/carteira")
     from app.routes.planejamento import planejamento_bp
     app.register_blueprint(planejamento_bp, url_prefix="/planejamento")
+    from app.routes.investimentos import investimentos_bp
+    app.register_blueprint(investimentos_bp, url_prefix="/investimentos")
 
     # Filtros e context processors
     from app.utils import register_filters, register_context
