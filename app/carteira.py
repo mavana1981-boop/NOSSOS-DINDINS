@@ -311,6 +311,16 @@ def corrigir_lojas(user_id=None):
     return n
 
 
+_RX_PARC_TITULO = re.compile(r"PARC\s*=?\s*0?1\s*/?\s*(\d{2})", re.IGNORECASE)
+
+
+def parcelas_no_titulo(loja):
+    """Nº de parcelas quando o título traz 'PARC=1NN…' (1ª parcela de NN); senão 1."""
+    m = _RX_PARC_TITULO.search(loja or "")
+    n = int(m.group(1)) if m else 1
+    return n if 2 <= n <= 48 else 1
+
+
 def lancar(user_id, card, valor, loja, entry_date=None, avisar=True):
     """Cria o lançamento. Já classificado pelas regras → ativo; senão → revisão."""
     from app import db
@@ -330,7 +340,22 @@ def lancar(user_id, card, valor, loja, entry_date=None, avisar=True):
     )
     db.session.add(e)
 
+    # Às vezes o título traz o descritor bruto do banco com a parcela
+    # (ex.: "PARC=102166 - RIACHUELO" = parcela 1 de 02). Na maioria das
+    # vezes não traz: aí a Pluggy é quem diz se foi parcelado.
+    n_parc = parcelas_no_titulo(loja)
+    if n_parc > 1:
+        e.kind, e.installments, e.installment_no = "parcelado", n_parc, 1
+        e.amount = (Decimal(str(valor)) / n_parc).quantize(Decimal("0.01"))
+
     classificado = _classificar(e)
+    if n_parc > 1 and e.status == "ativo":
+        try:
+            from app.utils import gerar_parcelas_futuras
+            db.session.flush()
+            gerar_parcelas_futuras(e, commit=False)
+        except Exception as ex:
+            print(f"[carteira] parcelas futuras: {ex}")
     db.session.commit()
 
     if classificado and e.expense_id:
@@ -397,21 +422,88 @@ def receber(user_id, titulo, texto, app_origem=None):
 
 # ── Confirmação pelo Open Finance ────────────────────────────────────────────
 
+def valor_total_parcelado(total, parcela, n):
+    """True se `total` (valor da notificação) corresponde a n parcelas de
+    `parcela` (valor do banco), com folga de arredondamento."""
+    try:
+        total, parcela, n = Decimal(str(total)), Decimal(str(parcela)), int(n)
+    except (InvalidOperation, TypeError, ValueError):
+        return False
+    if n <= 1 or parcela <= 0:
+        return False
+    return abs(total - parcela * n) <= Decimal("0.01") * n + Decimal("0.05")
+
+
+def reparar_parcelados_da_carteira(card):
+    """Conserta compras parceladas que entraram pela Carteira como à vista
+    (Cartão Avulso) e depois vieram de novo pela Pluggy como lançamento
+    separado. Mantém o lançamento do banco (parcelado, com as parcelas
+    futuras) e exclui o da Carteira. Retorna os lançamentos corrigidos."""
+    from app import db
+    from app.models import CardEntry
+    from app.utils import gerar_parcelas_futuras
+
+    desde = datetime.utcnow().date() - timedelta(days=60)
+    soltos = CardEntry.query.filter(
+        CardEntry.card_id == card.id,
+        CardEntry.origem == "carteira",
+        CardEntry.pluggy_tx_id.is_(None),
+        CardEntry.status != "excluido",
+        CardEntry.entry_date >= desde,
+    ).all()
+    corrigidos = []
+    for c in soltos:
+        if (c.installments or 1) > 1:
+            continue
+        banco = CardEntry.query.filter(
+            CardEntry.card_id == card.id,
+            CardEntry.pluggy_tx_id.isnot(None),
+            CardEntry.status != "excluido",
+            CardEntry.installments > 1,
+            CardEntry.installment_no == 1,
+            CardEntry.entry_date >= c.entry_date - timedelta(days=JANELA_DIAS),
+            CardEntry.entry_date <= c.entry_date + timedelta(days=JANELA_DIAS),
+        ).all()
+        banco = [b for b in banco if (b.origem or "") != "carteira"
+                 and valor_total_parcelado(c.amount, b.amount, b.installments)]
+        if not banco:
+            continue
+        b = min(banco, key=lambda x: (abs((x.entry_date - c.entry_date).days), x.id))
+        c.status = "excluido"
+        c.notes = ((c.notes or "") + " · duplicado: a compra parcelada veio pelo "
+                   f"Open Finance (lançamento {b.id})").strip(" ·")
+        if b.status == "em_avaliacao":
+            _classificar(b)
+        else:
+            from app.utils import aplicar_regra_fixa
+            aplicar_regra_fixa(b)
+        if b.status == "ativo":
+            gerar_parcelas_futuras(b, commit=False)
+        corrigidos.append(b)
+    if corrigidos:
+        db.session.commit()
+    return corrigidos
+
+
 def casar_com_pluggy(card, valor, data_tx, tx_id, total_parc=1, parc_no=1, desc=None):
     """Se houver lançamento da Carteira aguardando com o mesmo valor e data
     próxima, grava nele o pluggy_tx_id e devolve-o; senão devolve None."""
     from app.models import CardEntry
     from app.utils import aplicar_regra_fixa, gerar_parcelas_futuras
 
-    cands = CardEntry.query.filter(
+    base = CardEntry.query.filter(
         CardEntry.card_id == card.id,
         CardEntry.origem == "carteira",
         CardEntry.pluggy_tx_id.is_(None),
         CardEntry.status != "excluido",
-        CardEntry.amount == valor,
         CardEntry.entry_date >= data_tx - timedelta(days=JANELA_DIAS),
         CardEntry.entry_date <= data_tx + timedelta(days=JANELA_DIAS),
     ).all()
+    cands = [c for c in base if c.amount == valor]
+    # Compra parcelada: a notificação traz o valor TOTAL; o banco traz a parcela.
+    if not cands and total_parc > 1 and parc_no == 1:
+        cands = [c for c in base if (c.installments or 1) <= 1
+                 and valor_total_parcelado(c.amount, valor, total_parc)]
     if not cands:
         return None
     e = min(cands, key=lambda c: (abs((c.entry_date - data_tx).days), c.id))
@@ -426,6 +518,7 @@ def casar_com_pluggy(card, valor, data_tx, tx_id, total_parc=1, parc_no=1, desc=
     # A notificação não diz se foi parcelado; o banco diz.
     if total_parc > 1 and (e.installments or 1) <= 1 and parc_no == 1:
         e.kind, e.installments, e.installment_no = "parcelado", total_parc, 1
+        e.amount = valor          # cada lançamento guarda o valor da parcela
         aplicar_regra_fixa(e)
         if e.status == "ativo":
             gerar_parcelas_futuras(e, commit=False)
