@@ -413,6 +413,14 @@ def sincronizar_link(api_key, link, diag=None):
         db.session.flush()
         finalizar_lote(card.id, batch_id, link.user_id)  # parcelas planejadas + regras
     db.session.commit()
+    try:
+        from app.carteira import reparar_parcelados_da_carteira
+        _rep = reparar_parcelados_da_carteira(card)
+        if _rep:
+            diag["parcelados_corrigidos"] = len(_rep)
+    except Exception as ex:
+        db.session.rollback()
+        print(f"[pluggy] reparo de parcelados da carteira falhou: {ex}")
     if _carteira_casados:
         try:
             from app.carteira import avisar_pendentes
