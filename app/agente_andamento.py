@@ -552,7 +552,8 @@ def cartoes_ultimo_lancamento(user_id: int, hoje: date) -> list:
             "dias": max(dias, 0),
             "desc": ult.description,
             "valor": float(ult.amount),
-            "origem": ("Wallet" if ult.origem == "carteira"
+            "origem": (("Ourocard" if "Ourocard" in (ult.notes or "") else "Wallet")
+                       if ult.origem == "carteira"
                        else "Pluggy" if ult.pluggy_tx_id else "Manual"),
             "atrasado": dias > CARTAO_ALERTA_DIAS,
         })

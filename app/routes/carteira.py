@@ -7,7 +7,7 @@ from flask import Blueprint, flash, jsonify, redirect, render_template, request,
 from flask_login import current_user, login_required
 
 from app import db
-from app import carteira
+from app import carteira, ourocard
 from app.models import Card, CarteiraConfig, CarteiraNotificacao
 
 carteira_bp = Blueprint("carteira", __name__)
@@ -23,7 +23,18 @@ def _campo(dados, *nomes):
 
 @carteira_bp.route("/webhook", methods=["POST"])
 def webhook():
-    """Chamado pelo MacroDroid/Tasker. Sem login: autentica pelo token."""
+    """Chamado pelo MacroDroid/Tasker. Sem login: autentica pelo token.
+    Se a notificação for do app Ourocard/BB, é lida como Ourocard."""
+    return _receber_webhook(fonte=None)
+
+
+@carteira_bp.route("/ourocard", methods=["POST"])
+def webhook_ourocard():
+    """Compras no Ourocard (BB) Visa/Master — mesmo token da Carteira."""
+    return _receber_webhook(fonte="ourocard")
+
+
+def _receber_webhook(fonte=None):
     token = (request.headers.get("X-Token") or request.args.get("token") or "").strip()
     cfg = CarteiraConfig.query.filter_by(token=token).first() if token else None
     if not cfg:
@@ -46,8 +57,10 @@ def webhook():
     if not (titulo or texto):
         return jsonify({"ok": False, "erro": "envie 'titulo' e/ou 'texto'"}), 400
 
-    reg = carteira.receber(cfg.user_id, titulo[:300], texto[:2000], app_origem)
-    return jsonify({"ok": True, "resultado": reg.resultado, "detalhe": reg.detalhe,
+    if fonte is None:
+        fonte = "ourocard" if ourocard.eh_ourocard(titulo, texto, app_origem) else "carteira"
+    reg = carteira.receber(cfg.user_id, titulo[:300], texto[:2000], app_origem, fonte=fonte)
+    return jsonify({"ok": True, "fonte": fonte, "resultado": reg.resultado, "detalhe": reg.detalhe,
                     "valor": str(reg.valor) if reg.valor is not None else None,
                     "loja": reg.loja, "final": reg.final, "lancamento": reg.entry_id})
 
@@ -60,11 +73,13 @@ def index():
     recentes = (CarteiraNotificacao.query.filter_by(user_id=current_user.id)
                 .order_by(CarteiraNotificacao.id.desc()).limit(30).all())
     url_webhook = url_for("carteira.webhook", token=cfg.token, _external=True, _scheme="https")
+    url_ourocard = url_for("carteira.webhook_ourocard", token=cfg.token, _external=True, _scheme="https")
     finais_por_cartao = {}
     for final, c_id in sorted(carteira.mapa(cfg).items()):
         finais_por_cartao[c_id] = ", ".join(filter(None, [finais_por_cartao.get(c_id), final]))
     return render_template("carteira/index.html", cfg=cfg, cards=cards, recentes=recentes,
-                           finais_por_cartao=finais_por_cartao, url_webhook=url_webhook)
+                           finais_por_cartao=finais_por_cartao, url_webhook=url_webhook,
+                           url_ourocard=url_ourocard)
 
 
 @carteira_bp.route("/config", methods=["POST"])
@@ -102,13 +117,23 @@ def testar():
     """Mostra como o app leria uma notificação, sem lançar nada."""
     titulo = request.form.get("titulo", "")
     texto = request.form.get("texto", "")
-    info = carteira.interpretar(titulo, texto)
     cfg = carteira.obter_config(current_user.id)
-    card = carteira.resolver_cartao(current_user.id, cfg, info["final"])
+    eh_ouro = request.form.get("fonte") == "ourocard"
+    if eh_ouro:
+        info = ourocard.interpretar(titulo, texto)
+        card = ourocard.resolver_cartao(current_user.id, cfg, info["final"], info.get("bandeira"))
+    else:
+        info = carteira.interpretar(titulo, texto)
+        card = carteira.resolver_cartao(current_user.id, cfg, info["final"])
     if info["motivo_ignorar"]:
         flash(f"Seria ignorada: {info['motivo_ignorar']}.", "warning")
     else:
-        flash(f"Leitura: R$ {info['valor']} · loja \"{info['loja']}\" · final {info['final'] or '—'} "
+        extra = ""
+        if eh_ouro:
+            extra = (f" · {(info.get('bandeira') or '—').title()}"
+                     + (f" · {info['parcelas']}x" if info.get("parcelas", 1) > 1 else ""))
+        flash(f"{'💳 Ourocard — ' if eh_ouro else ''}Leitura: R$ {info['valor']} · loja \"{info['loja']}\" · "
+              f"final {info['final'] or '—'}{extra} "
               f"→ cartão {card.name if card else '(nenhum — configure o final ou o cartão padrão)'}.",
               "info")
     return redirect(url_for("carteira.index"))
@@ -123,16 +148,27 @@ def reprocessar(reg_id):
         flash("Essa notificação não está aguardando cartão.", "info")
         return redirect(url_for("carteira.index"))
     cfg = carteira.obter_config(current_user.id)
-    card = carteira.resolver_cartao(current_user.id, cfg, reg.final)
+    eh_ouro = (reg.detalhe or "").startswith("💳 Ourocard")
+    info = ourocard.interpretar(reg.titulo, reg.texto) if eh_ouro else None
+    if eh_ouro:
+        card = ourocard.resolver_cartao(current_user.id, cfg, reg.final, info.get("bandeira"))
+    else:
+        card = carteira.resolver_cartao(current_user.id, cfg, reg.final)
     if not card:
         flash("Ainda não sei o cartão: informe o final na tabela ou escolha um cartão padrão.", "warning")
         return redirect(url_for("carteira.index"))
     data = reg.created_at
     from datetime import timezone, timedelta
     data_local = (data.replace(tzinfo=timezone.utc) - timedelta(hours=3)).date() if data else None
-    e = carteira.lancar(current_user.id, card, reg.valor, reg.loja, entry_date=data_local, avisar=False)
+    if eh_ouro:
+        e = carteira.lancar(current_user.id, card, reg.valor, reg.loja, entry_date=data_local,
+                            avisar=False, marca=ourocard.MARCA_AGUARDANDO,
+                            parcelas=info.get("parcelas"))
+    else:
+        e = carteira.lancar(current_user.id, card, reg.valor, reg.loja, entry_date=data_local,
+                            avisar=False)
     reg.resultado, reg.entry_id = "lancado", e.id
-    reg.detalhe = f"{card.name} · fatura {e.billing_month} (lançada depois)"
+    reg.detalhe = ("💳 Ourocard · " if eh_ouro else "") + f"{card.name} · fatura {e.billing_month} (lançada depois)"
     db.session.commit()
     if e.status == "ativo":
         flash(f"Lançado em {card.name} · categorizado em {carteira.nome_categoria(e)}.", "success")

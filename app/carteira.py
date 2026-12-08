@@ -20,6 +20,17 @@ MARCA_AGUARDANDO = "📱 Carteira do Google — aguardando confirmação do Open
 MARCA_CONFIRMADO = "📱 Carteira do Google — ✓ confirmado pelo Open Finance"
 JANELA_DIAS = 3            # diferença máxima de data entre notificação e Pluggy
 JANELA_DUPLICADA_MIN = 10  # mesma notificação repetida nesse intervalo é ignorada
+JANELA_OUTRA_FONTE_MIN = 30  # mesma compra avisada pela Carteira E pelo Ourocard
+
+
+def _marcas_aguardando():
+    from app import ourocard
+    return (MARCA_AGUARDANDO, ourocard.MARCA_AGUARDANDO)
+
+
+def fonte_do_lancamento(e):
+    """'ourocard' ou 'carteira', pela marca gravada nas observações."""
+    return "ourocard" if "Ourocard" in (e.notes or "") else "carteira"
 
 _RX_VALOR = re.compile(r"R\$\s*(\d{1,3}(?:\.\d{3})*,\d{2}|\d+,\d{2}|\d+(?:\.\d{2})?)")
 _RX_VALOR_SOLTO = re.compile(r"(?<![\d.,])(\d{1,3}(?:\.\d{3})*,\d{2})(?![\d])")
@@ -245,7 +256,8 @@ def avisar_compra(e, card, classificado, depois=False, confirmado=False):
         loja = (e.description or "")[:60]
         cat = nome_categoria(e) if classificado else "A classificar"
         valor = f"R$ {float(e.amount):.2f}".replace(".", ",")
-        notificar(e.user_id, f"📱 {cat} · {loja} · {valor}",
+        icone = "💳" if fonte_do_lancamento(e) == "ourocard" else "📱"
+        notificar(e.user_id, f"{icone} {cat} · {loja} · {valor}",
                   corpo, link=link,
                   tag=f"carteira-{e.id}", email=False, urgencia="high")
     except Exception as ex:
@@ -255,8 +267,10 @@ def avisar_compra(e, card, classificado, depois=False, confirmado=False):
 def renomear_generico(e, nova_desc):
     """Troca a descrição genérica 'Compra por aproximação' pelo nome da loja e
     tenta classificar de novo. Retorna True se mudou."""
+    from app.ourocard import LOJA_PADRAO as LOJA_PADRAO_OURO
+    genericos = (LOJA_PADRAO, LOJA_PADRAO_OURO)
     nova_desc = (nova_desc or "").strip()[:160]
-    if not nova_desc or nova_desc == LOJA_PADRAO or (e.description or "") != LOJA_PADRAO:
+    if not nova_desc or nova_desc in genericos or (e.description or "") not in genericos:
         return False
     e.description = nova_desc
     if not e.expense_id and (e.category or "A classificar") == "A classificar":
@@ -321,8 +335,9 @@ def parcelas_no_titulo(loja):
     return n if 2 <= n <= 48 else 1
 
 
-def lancar(user_id, card, valor, loja, entry_date=None, avisar=True):
-    """Cria o lançamento. Já classificado pelas regras → ativo; senão → revisão."""
+def lancar(user_id, card, valor, loja, entry_date=None, avisar=True, marca=None, parcelas=None):
+    """Cria o lançamento. Já classificado pelas regras → ativo; senão → revisão.
+    `parcelas` = nº de parcelas dito pela notificação (Ourocard); `valor` é o total."""
     from app import db
     from app.models import CardEntry
 
@@ -336,14 +351,14 @@ def lancar(user_id, card, valor, loja, entry_date=None, avisar=True):
         entry_date=entry_date, kind="pontual", installments=1, installment_no=1,
         category="A classificar", status="em_avaliacao", batch_id=batch_id,
         billing_month=_fatura(user_id, card, entry_date),
-        origem="carteira", notes=MARCA_AGUARDANDO,
+        origem="carteira", notes=marca or MARCA_AGUARDANDO,
     )
     db.session.add(e)
 
     # Às vezes o título traz o descritor bruto do banco com a parcela
     # (ex.: "PARC=102166 - RIACHUELO" = parcela 1 de 02). Na maioria das
     # vezes não traz: aí a Pluggy é quem diz se foi parcelado.
-    n_parc = parcelas_no_titulo(loja)
+    n_parc = parcelas if parcelas and parcelas > 1 else parcelas_no_titulo(loja)
     if n_parc > 1:
         e.kind, e.installments, e.installment_no = "parcelado", n_parc, 1
         e.amount = (Decimal(str(valor)) / n_parc).quantize(Decimal("0.01"))
@@ -370,10 +385,35 @@ def lancar(user_id, card, valor, loja, entry_date=None, avisar=True):
     return e
 
 
-def receber(user_id, titulo, texto, app_origem=None):
-    """Processa uma notificação. Retorna o registro CarteiraNotificacao."""
+def _mesma_compra_outra_fonte(user_id, card, valor, fonte):
+    """Lançamento recente da OUTRA fonte (Carteira × Ourocard) com o mesmo cartão e
+    valor — é a mesma compra avisada duas vezes (cartão BB pago pela Carteira)."""
+    from app.models import CardEntry, CarteiraNotificacao
+    recentes = CarteiraNotificacao.query.filter(
+        CarteiraNotificacao.user_id == user_id,
+        CarteiraNotificacao.resultado == "lancado",
+        CarteiraNotificacao.entry_id.isnot(None),
+        CarteiraNotificacao.created_at >= datetime.utcnow() - timedelta(minutes=JANELA_OUTRA_FONTE_MIN),
+    ).order_by(CarteiraNotificacao.id.desc()).all()
+    for r in recentes:
+        e = CardEntry.query.get(r.entry_id)
+        if not e or e.card_id != card.id or e.status == "excluido":
+            continue
+        if fonte_do_lancamento(e) == fonte:
+            continue
+        total = Decimal(str(e.amount)) * (e.installments or 1)
+        if Decimal(str(e.amount)) == valor or abs(total - valor) <= Decimal("0.05") * (e.installments or 1):
+            return e
+    return None
+
+
+def receber(user_id, titulo, texto, app_origem=None, fonte="carteira"):
+    """Processa uma notificação. Retorna o registro CarteiraNotificacao.
+    fonte = "carteira" (Carteira do Google) ou "ourocard" (app Ourocard / BB)."""
     from app import db
+    from app import ourocard
     from app.models import CarteiraNotificacao
+    eh_ouro = fonte == "ourocard"
 
     cfg = obter_config(user_id)
     h = hashlib.sha256(f"{user_id}|{titulo}|{texto}".encode()).hexdigest()
@@ -390,7 +430,7 @@ def receber(user_id, titulo, texto, app_origem=None):
         db.session.commit()
         return reg
 
-    info = interpretar(titulo, texto)
+    info = ourocard.interpretar(titulo, texto) if eh_ouro else interpretar(titulo, texto)
     reg.valor, reg.loja, reg.final = info["valor"], info["loja"], info["final"]
     if info["motivo_ignorar"]:
         reg.resultado, reg.detalhe = "ignorada", info["motivo_ignorar"]
@@ -398,19 +438,45 @@ def receber(user_id, titulo, texto, app_origem=None):
         db.session.commit()
         return reg
 
-    card = resolver_cartao(user_id, cfg, info["final"])
+    if eh_ouro:
+        card = ourocard.resolver_cartao(user_id, cfg, info["final"], info.get("bandeira"))
+    else:
+        card = resolver_cartao(user_id, cfg, info["final"])
     if not card:
         reg.resultado = "aguardando_cartao"
-        reg.detalhe = (f"não sei qual cartão do app tem o final {info['final']} na Carteira"
+        onde = "no Ourocard" if eh_ouro else "na Carteira"
+        reg.detalhe = (f"não sei qual cartão do app tem o final {info['final']} {onde}"
                        if info["final"] else "a notificação não mostra o final do cartão")
+        if eh_ouro:
+            reg.detalhe = "💳 Ourocard · " + reg.detalhe
         db.session.add(reg)
         db.session.commit()
         return reg
 
+    outra = _mesma_compra_outra_fonte(user_id, card, info["valor"], fonte)
+    if outra:
+        reg.resultado = "duplicada"
+        reg.detalhe = (f"mesma compra já lançada pela "
+                       f"{'Carteira do Google' if eh_ouro else 'notificação do Ourocard'} "
+                       f"(lançamento {outra.id})")
+        reg.entry_id = outra.id
+        # Aproveita o nome da loja se o primeiro aviso veio sem ele
+        mudou = renomear_generico(outra, info["loja"])
+        db.session.add(reg)
+        db.session.commit()
+        if mudou:
+            avisar_pendentes([outra])
+        return reg
+
     try:
-        e = lancar(user_id, card, info["valor"], info["loja"])
+        if eh_ouro:
+            e = lancar(user_id, card, info["valor"], info["loja"],
+                       marca=ourocard.MARCA_AGUARDANDO, parcelas=info.get("parcelas"))
+        else:
+            e = lancar(user_id, card, info["valor"], info["loja"])
         reg.resultado, reg.entry_id = "lancado", e.id
-        reg.detalhe = f"{card.name} · fatura {e.billing_month}" + (
+        reg.detalhe = ("💳 Ourocard · " if eh_ouro else "") + f"{card.name} · fatura {e.billing_month}" + (
+            f" · {e.installments}x" if (e.installments or 1) > 1 else "") + (
             "" if e.status == "ativo" else " · aguardando categoria")
     except Exception as ex:
         db.session.rollback()
@@ -500,6 +566,12 @@ def casar_com_pluggy(card, valor, data_tx, tx_id, total_parc=1, parc_no=1, desc=
         CardEntry.entry_date <= data_tx + timedelta(days=JANELA_DIAS),
     ).all()
     cands = [c for c in base if c.amount == valor]
+    # Ourocard já lançou parcelado (total ÷ n): a parcela do banco pode diferir em centavos
+    if not cands:
+        cands = [c for c in base if (c.installments or 1) > 1
+                 and abs(Decimal(str(c.amount)) - Decimal(str(valor))) <= Decimal("0.02")]
+        for c in cands:
+            c._ajustar_valor = True
     # Compra parcelada: a notificação traz o valor TOTAL; o banco traz a parcela.
     if not cands and total_parc > 1 and parc_no == 1:
         cands = [c for c in base if (c.installments or 1) <= 1
@@ -508,10 +580,15 @@ def casar_com_pluggy(card, valor, data_tx, tx_id, total_parc=1, parc_no=1, desc=
         return None
     e = min(cands, key=lambda c: (abs((c.entry_date - data_tx).days), c.id))
     e.pluggy_tx_id = tx_id
-    e.notes = (e.notes or "").replace(MARCA_AGUARDANDO, MARCA_CONFIRMADO) or MARCA_CONFIRMADO
+    from app import ourocard
+    notas = (e.notes or "").replace(MARCA_AGUARDANDO, MARCA_CONFIRMADO)
+    notas = notas.replace(ourocard.MARCA_AGUARDANDO, ourocard.MARCA_CONFIRMADO)
+    e.notes = notas or MARCA_CONFIRMADO
     e._avisar_confirmacao = True   # avisa mesmo se já estava categorizada
     if e.entry_date != data_tx:
         e.entry_date = data_tx
+    if getattr(e, "_ajustar_valor", False):
+        e.amount = valor          # vale o valor da parcela que o banco informou
     # Notificação sem o nome da loja: usa a descrição do banco
     if desc:
         renomear_generico(e, desc)

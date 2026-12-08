@@ -43,6 +43,26 @@
 </div>
 
 <div class="card" style="margin-top:16px;">
+  <h3 style="margin-top:0;">💳 Ourocard (BB) — Visa e Mastercard</h3>
+  <p class="text-dim text-small">As compras no crédito dos cartões Ourocard também podem entrar na hora, a partir do aviso do app <strong>Ourocard</strong>, do app <strong>BB</strong> ou do SMS "BB avisa". Valem as mesmas regras da Carteira: categorização automática, aviso com as metas e confirmação pelo Open Finance sem duplicar.</p>
+  <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+    <input class="form-control" id="url-ourocard" readonly value="{{ url_ourocard }}" style="flex:1;min-width:260px;font-family:monospace;font-size:12px;">
+    <button class="btn btn-primary btn-sm" type="button"
+            onclick="navigator.clipboard.writeText(document.getElementById('url-ourocard').value);this.textContent='Copiado ✓'">Copiar</button>
+  </div>
+  <ol class="text-small" style="line-height:1.7;padding-left:18px;margin-top:10px;">
+    <li>No MacroDroid, toque e segure a macro da Carteira → <strong>Clonar</strong>.</li>
+    <li>No <strong>gatilho</strong>, troque o app por <strong>Ourocard</strong> e/ou <strong>BB</strong> (para SMS, use <em>SMS recebido</em> contendo "BB avisa"). Em conteúdo, use <em>Contém</em> → <code>compra</code>.</li>
+    <li>Na <strong>ação</strong>, troque a URL pelo endereço acima (o corpo JSON é o mesmo).</li>
+  </ol>
+  <p class="text-faint text-small">
+    O Ourocard mostra o final do <strong>cartão físico</strong>: se ele estiver cadastrado no cartão do app (ou no Open Finance), não precisa fazer nada. Se não, informe o final na tabela abaixo.
+    Sem final, o app procura o cartão pela bandeira (um cartão com "BB"/"Ourocard" e "Visa" ou "Master" no nome). Compras no débito, estornos e recusas são ignorados.
+    Se o mesmo cartão BB for usado pela Carteira do Google, o segundo aviso da mesma compra é reconhecido e não duplica.
+  </p>
+</div>
+
+<div class="card" style="margin-top:16px;">
   <h3 style="margin-top:0;">3. Qual cartão é qual</h3>
   <p class="text-dim text-small">
     A Carteira mostra o final do <strong>cartão virtual</strong> (ex.: •••• 4821), que costuma ser diferente do final impresso no cartão.
@@ -51,7 +71,7 @@
   <form method="POST" action="{{ url_for('carteira.salvar_config') }}">
     <div class="table-wrap">
       <table class="tbl">
-        <thead><tr><th>Cartão no app</th><th>Final(is) na Carteira</th></tr></thead>
+        <thead><tr><th>Cartão no app</th><th>Final(is) na Carteira / Ourocard</th></tr></thead>
         <tbody>
           {% for c in cards %}
           <tr>
@@ -82,7 +102,13 @@
   <form method="POST" action="{{ url_for('carteira.testar') }}" style="display:grid;gap:8px;">
     <input class="form-control" name="titulo" placeholder="Título (ex.: PADARIA BOM PÃO)">
     <input class="form-control" name="texto" placeholder="Texto (ex.: R$ 23,50 com Visa •••• 4821)">
-    <div><button class="btn btn-ghost btn-sm" type="submit">Testar</button></div>
+    <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+      <select name="fonte" class="form-control" style="max-width:240px;">
+        <option value="carteira">📱 Carteira do Google</option>
+        <option value="ourocard">💳 Ourocard (BB)</option>
+      </select>
+      <button class="btn btn-ghost btn-sm" type="submit">Testar</button>
+    </div>
   </form>
 </div>
 
