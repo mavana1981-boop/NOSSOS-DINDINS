@@ -30,7 +30,7 @@
 </div>
 
 <div class="plan-mods">
-  {% for key, m in modulos.items() %}
+  {% for key, m in modulos.items() if key != 'dividas' %}
   {% set u = ultimas[key] %}
   <div class="card plan-mod">
     <div class="ico">{{ m.icone }}</div>

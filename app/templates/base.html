@@ -152,10 +152,6 @@
       <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="5" width="20" height="14" rx="2"/><path d="M2 10h20"/></svg>
       <span class="nav-label">Cartões</span>
     </a>
-    <a href="{{ url_for('investimentos.index') }}" class="nav-link {% if request.endpoint and request.endpoint.startswith('investimentos.') %}active{% endif %}">
-      <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 17l6-6 4 4 8-8"/><path d="M14 7h7v7"/></svg>
-      Investimentos
-    </a>
     <a href="{{ url_for('openfinance.index') }}" class="nav-link {% if request.endpoint and 'openfinance' in request.endpoint %}active{% endif %}">
       <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 12a8 8 0 0114-5.3M20 12a8 8 0 01-14 5.3"/><path d="M18 3v4h-4M6 21v-4h4"/></svg>
       <span class="nav-label">Open Finance</span>
@@ -180,13 +176,9 @@
     </a>
 
     <div class="nav-section">Planejamento</div>
-    <a href="{{ url_for('planejamento.index') }}" class="nav-link {% if request.endpoint and request.endpoint.startswith('planejamento.') and request.endpoint not in ('planejamento.dividas', 'planejamento.previa_vazamentos', 'planejamento.consignados', 'planejamento.plano_liquidacao') %}active{% endif %}">
+    <a href="{{ url_for('planejamento.index') }}" class="nav-link {% if request.endpoint and request.endpoint.startswith('planejamento.') and request.endpoint not in ('planejamento.previa_vazamentos', 'planejamento.consignados', 'planejamento.plano_liquidacao') %}active{% endif %}">
       <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 01-2 2H5a2 2 0 01-2-2V5a2 2 0 012-2h11"/></svg>
       Visão geral
-    </a>
-    <a href="{{ url_for('planejamento.dividas') }}" class="nav-link {% if request.endpoint == 'planejamento.dividas' %}active{% endif %}">
-      <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 19h16M6 15l4-4 3 3 5-6"/></svg>
-      Dívidas
     </a>
     <a href="{{ url_for('planejamento.consignados') }}" class="nav-link {% if request.endpoint == 'planejamento.consignados' %}active{% endif %}">
       <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="6" width="18" height="13" rx="2"/><path d="M3 10h18M7 15h4"/></svg>
@@ -195,6 +187,10 @@
     <a href="{{ url_for('planejamento.plano_liquidacao') }}" class="nav-link {% if request.endpoint == 'planejamento.plano_liquidacao' %}active{% endif %}">
       <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 3v18h18"/><path d="M7 7l4 5 3-2 6 7"/></svg>
       Plano de liquidação
+    </a>
+    <a href="{{ url_for('investimentos.index') }}" class="nav-link {% if request.endpoint and request.endpoint.startswith('investimentos.') %}active{% endif %}">
+      <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 17l6-6 4 4 8-8"/><path d="M14 7h7v7"/></svg>
+      Investimentos
     </a>
     <a href="{{ url_for('planejamento.previa_vazamentos') }}" class="nav-link {% if request.endpoint == 'planejamento.previa_vazamentos' %}active{% endif %}">
       <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3"/></svg>
