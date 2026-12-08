@@ -441,7 +441,8 @@ def plano_liquidacao():
         for x in cg.emprestimos(current_user.id):
             if x.get("saldo_hoje"):
                 quitar["itens"].append({"nome": x["nome"], "valor": round(float(x["saldo_hoje"]), 2),
-                                        "banco": bool(x.get("ddc"))})
+                                        "banco": bool(x.get("ddc")),
+                                        "id": cg.plano_id_do_nome(x.get("nome"))})
                 quitar["total"] += float(x["saldo_hoje"])
         quitar["total"] = round(quitar["total"], 2)
         quitar["data"] = _date.today().strftime("%d/%m/%Y")
