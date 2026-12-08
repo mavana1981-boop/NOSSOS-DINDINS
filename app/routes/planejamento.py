@@ -147,6 +147,9 @@ def excluir_analise(analise_id):
 @planejamento_bp.route("/dividas", methods=["GET", "POST"])
 @login_required
 def dividas():
+    # Menu Dívidas removido (dez/2026): os dados ficam guardados, mas a tela não abre mais
+    if request.method == "GET":
+        return redirect(url_for("planejamento.index"))
     p = _perfil()
     if request.method == "POST":
         nome = (request.form.get("nome") or "").strip()
