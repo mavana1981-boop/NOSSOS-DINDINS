@@ -51,18 +51,18 @@ _TITULO_GENERICO = re.compile(
     re.IGNORECASE)
 # Onde termina o nome da loja
 _FIM_LOJA = (r"(?=\s+(?:com|usando|pelo|pela|no\s+cart\w*|na\s+fun\w*|cart[aã]o|cartao|final|via|foi|"
-             r"aprovad\w*|realizad\w*|efetuad\w*|em\s+\d{1,2}/\d{1,2}|em\s+\d{1,2}\s*x|no\s+dia|dia\s+\d|"
-             r"[àa]s\s+\d|data|valor|de\s+R\$|R\$|RS\s)\b|\s+-\s+|\s+\d{1,2}/\d{1,2}|"
+             r"aprovad\w*|realizad\w*|efetuad\w*|em\s+\d{1,2}/\d{1,2}\b|em\s+\d{1,2}\s*x|no\s+dia|dia\s+\d+|"
+             r"[àa]s\s+\d+|data|valor|de\s+R\$|R\$|RS\s)\b|\s+-\s+|\s+\d{1,2}/\d{1,2}|"
              r"\s+\d{1,2}[:h]\d{2}|[,;|]|\.\s|\.$|$)")
 _RX_LOJA_ROTULO = re.compile(
     r"(?:estabelecimento|local|loja|lojista)\s*[:\-]\s*(.+?)" + _FIM_LOJA, re.IGNORECASE)
 _RX_LOJA_ANTES = re.compile(
-    r"compra(?:\s+(?:aprovada|realizada|efetuada))?\s+(?:em|na|no)\s+(?!\d)(.+?)"
+    r"compra(?:\s+(?:aprovada|realizada|efetuada))?\s+(?:em|na|no)\s+(?!\d|valor\b)(.+?)"
     r"(?=\s+(?:de|no\s+valor(?:\s+de)?|valor|por)\s+(?:R\s?\$|RS)|\s+(?:R\s?\$|RS)\s*\d)",
     re.IGNORECASE)
 _PALAVRAS_NAO_LOJA = re.compile(
     r"^(aprovad[oa]|realizad[oa]|efetuad[oa]|compra|cr[eé]dito|no cr[eé]dito|[àa] vista|"
-    r"ourocard|visa|master(card)?|elo|final|cart[aã]o|parcelad[oa])$", re.IGNORECASE)
+    r"ourocard|visa|master(card)?|elo|final|cart[aã]o|parcelad[oa]|valor|no valor)$", re.IGNORECASE)
 
 
 def _valor_br(bruto):
