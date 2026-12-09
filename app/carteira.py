@@ -407,6 +407,27 @@ def _mesma_compra_outra_fonte(user_id, card, valor, fonte):
     return None
 
 
+def _avisar_sem_lancamento(reg, eh_ouro):
+    """Push quando uma notificação de compra chegou mas não virou lançamento."""
+    try:
+        from app.notificar import notificar
+        icone = "💳 Ourocard" if eh_ouro else "📱 Carteira"
+        if reg.resultado == "aguardando_cartao":
+            valor = f"R$ {float(reg.valor):.2f}".replace(".", ",") if reg.valor else ""
+            titulo = f"{icone}: compra sem cartão · {reg.loja or ''} {valor}".strip()
+            corpo = (f"Não sei em qual cartão lançar"
+                     + (f" (final {reg.final})" if reg.final else "")
+                     + ". Toque para escolher o cartão — o app passa a lembrar.")
+        else:
+            titulo = f"{icone}: não consegui ler um aviso de compra"
+            corpo = (f"{(reg.titulo or '')[:80]} — {(reg.texto or '')[:160]}\n"
+                     "Toque para ver e me mande o texto para ajustar a leitura.")
+        notificar(reg.user_id, titulo, corpo, link="/carteira/",
+                  tag=f"carteira-reg-{reg.id}", email=False, urgencia="high")
+    except Exception as ex:
+        print(f"[carteira] aviso sem lançamento falhou: {ex}")
+
+
 def receber(user_id, titulo, texto, app_origem=None, fonte="carteira"):
     """Processa uma notificação. Retorna o registro CarteiraNotificacao.
     fonte = "carteira" (Carteira do Google) ou "ourocard" (app Ourocard / BB)."""
@@ -434,8 +455,13 @@ def receber(user_id, titulo, texto, app_origem=None, fonte="carteira"):
     reg.valor, reg.loja, reg.final = info["valor"], info["loja"], info["final"]
     if info["motivo_ignorar"]:
         reg.resultado, reg.detalhe = "ignorada", info["motivo_ignorar"]
+        if eh_ouro:
+            reg.detalhe = "💳 Ourocard · " + reg.detalhe
         db.session.add(reg)
         db.session.commit()
+        # Ourocard sem valor legível: provavelmente formato novo de texto — avisa
+        if eh_ouro and not info["valor"] and "valor" in (info["motivo_ignorar"] or ""):
+            _avisar_sem_lancamento(reg, eh_ouro)
         return reg
 
     if eh_ouro:
@@ -451,6 +477,7 @@ def receber(user_id, titulo, texto, app_origem=None, fonte="carteira"):
             reg.detalhe = "💳 Ourocard · " + reg.detalhe
         db.session.add(reg)
         db.session.commit()
+        _avisar_sem_lancamento(reg, eh_ouro)
         return reg
 
     outra = _mesma_compra_outra_fonte(user_id, card, info["valor"], fonte)
