@@ -150,7 +150,15 @@ def reprocessar(reg_id):
     cfg = carteira.obter_config(current_user.id)
     eh_ouro = (reg.detalhe or "").startswith("💳 Ourocard")
     info = ourocard.interpretar(reg.titulo, reg.texto) if eh_ouro else None
-    if eh_ouro:
+    escolhido = request.form.get("card_id", type=int)
+    if escolhido:
+        card = Card.query.filter_by(id=escolhido, user_id=current_user.id).first()
+        # Lembra o final para as próximas compras desse cartão
+        if card and reg.final:
+            m = carteira.mapa(cfg)
+            m[reg.final] = card.id
+            cfg.mapa_finais = json.dumps(m)
+    elif eh_ouro:
         card = ourocard.resolver_cartao(current_user.id, cfg, reg.final, info.get("bandeira"))
     else:
         card = carteira.resolver_cartao(current_user.id, cfg, reg.final)

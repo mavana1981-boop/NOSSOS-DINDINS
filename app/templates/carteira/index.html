@@ -132,9 +132,15 @@
             {% else %}<span class="badge badge-solo">{{ r.resultado }}</span>{% endif %}
             <div class="text-faint">{{ r.detalhe or '' }}</div>
             {% if r.resultado == 'aguardando_cartao' %}
-            <form method="POST" action="{{ url_for('carteira.reprocessar', reg_id=r.id) }}" style="margin-top:4px;">
-              <button class="btn btn-ghost btn-sm" type="submit">Lançar agora</button>
+            <form method="POST" action="{{ url_for('carteira.reprocessar', reg_id=r.id) }}"
+                  style="margin-top:4px;display:flex;gap:6px;flex-wrap:wrap;align-items:center;">
+              <select name="card_id" class="form-control" style="max-width:200px;padding:4px 6px;font-size:12px;" required>
+                <option value="">Lançar em…</option>
+                {% for c in cards %}<option value="{{ c.id }}">{{ c.name }}</option>{% endfor %}
+              </select>
+              <button class="btn btn-primary btn-sm" type="submit">Lançar</button>
             </form>
+            {% if r.final %}<div class="text-faint">O final {{ r.final }} fica lembrado para esse cartão.</div>{% endif %}
             {% endif %}
           </td>
         </tr>
