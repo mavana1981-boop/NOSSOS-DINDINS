@@ -63,7 +63,8 @@
 <div class="grid grid-2 mb-3">
   {% for card in cards %}
   <a href="{{ url_for('cards.detail_card', card_id=card.id, mes=mes_filter) }}"
-     style="text-decoration:none;color:inherit;display:block;" class="card">
+     style="text-decoration:none;color:inherit;display:block;{% if card_data[card.id].pendentes %}border:2px solid var(--red);box-shadow:0 0 0 1px var(--red);{% endif %}" class="card"
+     {% if card_data[card.id].pendentes %}title="{{ card_data[card.id].pendentes }} lançamento(s) pendente(s) de classificação"{% endif %}>
     <div style="background:{{ card.color }};border-radius:var(--radius);padding:18px 20px;margin:-24px -24px 20px -24px;position:relative;overflow:hidden;">
       <div style="position:absolute;right:-20px;top:-20px;width:120px;height:120px;border-radius:50%;background:rgba(255,255,255,0.08);"></div>
       <div style="font-family:'Fraunces',serif;font-size:1.3rem;font-weight:700;color:#fff;margin-bottom:4px;">
@@ -97,7 +98,9 @@
     </div>
     {% endif %}
     <div class="flex-between">
-      <span class="text-faint text-small">{{ card_data[card.id].count }} lançamento(s)</span>
+      <span class="text-faint text-small">{{ card_data[card.id].count }} lançamento(s)
+        {% if card_data[card.id].pendentes %}<span style="color:var(--red);font-weight:600;"> · ⚠ {{ card_data[card.id].pendentes }} a classificar</span>{% endif %}
+      </span>
       <span class="btn btn-ghost btn-sm">Ver detalhes →</span>
     </div>
   </a>
