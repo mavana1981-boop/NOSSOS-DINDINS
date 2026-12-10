@@ -399,8 +399,22 @@
         <th class="right">Parcel. Exc.</th><th class="right">Saldo Proj.</th>
       </tr>
     </thead>
+    {% set _n_pass = projecao_saldo|selectattr('is_passado')|list|length %}
+    {% if _n_pass %}
     <tbody>
-    {% for s in projecao_saldo %}
+    <tr class="proj-ant-toggle" onclick="var t=document.getElementById('proj-anteriores');var a=t.hidden;t.hidden=!a;this.querySelector('.seta').textContent=a?'▾':'▸';"
+        style="cursor:pointer;background:#f3f3f3;">
+      <td colspan="6" style="color:#777;font-size:12px;">
+        <span class="seta" style="font-size:10px;">▸</span>
+        <strong>Meses anteriores</strong> ({{ _n_pass }}) <span style="font-size:10.5px;color:#aaa;">— toque para abrir</span>
+      </td>
+    </tr>
+    </tbody>
+    {% endif %}
+    {% for _grupo in [projecao_saldo|selectattr('is_passado')|list, projecao_saldo|rejectattr('is_passado')|list] %}
+    {% if _grupo %}
+    <tbody {% if loop.first %}id="proj-anteriores" hidden{% endif %}>
+    {% for s in _grupo %}
     <tr {% if s.is_atual %}style="background:#e3eaf5;font-weight:700;"
         {% elif s.is_passado %}style="background:#f9f9f9;opacity:0.85;"
         {% elif s.saldo < 0 %}style="background:#fde8e4;"{% endif %}>
@@ -438,6 +452,8 @@
     </tr>
     {% endfor %}
     </tbody>
+    {% endif %}
+    {% endfor %}
   </table>
   </div>
 </section>
