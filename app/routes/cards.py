@@ -395,11 +395,22 @@ def list_cards():
 
     # Totais por cartão — só billing_month explícito do mês selecionado
     card_data = {}
+    # Pendentes de classificação: lançamentos em avaliação (qualquer mês) ou
+    # ativos do mês ainda sem gasto vinculado e com categoria "A classificar"
+    _em_aval = CardEntry.query.filter(
+        CardEntry.card_id.in_(card_ids),
+        CardEntry.status == "em_avaliacao",
+    ).all() if card_ids else []
     for card in cards:
         entries_card = [e for e in all_entries if e.card_id == card.id]
+        _pend = sum(1 for e in _em_aval if e.card_id == card.id) + sum(
+            1 for e in entries_card
+            if not e.expense_id and (e.category or "A classificar") == "A classificar"
+        )
         card_data[card.id] = {
             "total": sum(float(e.amount) for e in entries_card),
             "count": len(entries_card),
+            "pendentes": _pend,
         }
 
 
