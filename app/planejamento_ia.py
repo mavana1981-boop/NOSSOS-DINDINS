@@ -263,11 +263,93 @@ def _tem(desc_n, kws):
     return any(k in desc_n for k in kws)
 
 
-def diagnostico_vazamentos(user_id, completo=False):
-    """completo=True devolve também todos os lançamentos de cada grupo (para a tela)."""
-    entradas, janela, atual = _lancamentos_cartao(user_id, MESES_ANALISE)
-    fechados = [m for m in janela if m != atual]
-    n_meses = max(len({e.billing_month for e in entradas if e.billing_month != atual}), 1)
+def periodo_padrao(user_id):
+    """Últimas MESES_ANALISE faturas fechadas + a aberta (comportamento original)."""
+    from app.utils import get_open_billing_month
+    atual = get_open_billing_month(user_id, date.today().strftime("%Y-%m"))
+    return {"modo": "fatura", "de": _add_mes(atual, -MESES_ANALISE), "ate": atual}
+
+
+def ler_periodo(user_id, args):
+    """Período escolhido na tela (querystring ou formulário). Inválido → padrão."""
+    padrao = periodo_padrao(user_id)
+    modo = (args.get("modo") or "fatura").strip()
+    de, ate = (args.get("de") or "").strip(), (args.get("ate") or "").strip()
+    try:
+        if modo == "data":
+            d1, d2 = date.fromisoformat(de), date.fromisoformat(ate)
+            if d1 > d2:
+                d1, d2 = d2, d1
+            return {"modo": "data", "de": d1.isoformat(), "ate": d2.isoformat()}
+        if re.fullmatch(r"\d{4}-\d{2}", de) and re.fullmatch(r"\d{4}-\d{2}", ate):
+            if de > ate:
+                de, ate = ate, de
+            return {"modo": "fatura", "de": de, "ate": ate}
+    except ValueError:
+        pass
+    return padrao
+
+
+def _meses_entre(de, ate):
+    meses, m = [], de
+    while m <= ate and len(meses) < 120:
+        meses.append(m)
+        m = _add_mes(m, 1)
+    return meses
+
+
+def _data_br(iso):
+    return date.fromisoformat(iso).strftime("%d/%m/%Y")
+
+
+def descrever_periodo(p):
+    if p["modo"] == "data":
+        return f"compras de {_data_br(p['de'])} a {_data_br(p['ate'])}"
+    if p["de"] == p["ate"]:
+        return f"fatura de {_mes_br(p['de'])}"
+    return f"faturas de {_mes_br(p['de'])} a {_mes_br(p['ate'])}"
+
+
+def _lancamentos_periodo(user_id, periodo):
+    """Lançamentos do período + quais entram nas médias mensais e por quantos meses dividir."""
+    from app.models import CardEntry
+    from app.utils import get_open_billing_month
+    atual = get_open_billing_month(user_id, date.today().strftime("%Y-%m"))
+    base = CardEntry.query.filter(
+        CardEntry.user_id == user_id,
+        (CardEntry.status == "ativo") | (CardEntry.status == None),  # noqa: E711
+    )
+    if periodo["modo"] == "data":
+        d1, d2 = date.fromisoformat(periodo["de"]), date.fromisoformat(periodo["ate"])
+        entradas = base.filter(CardEntry.entry_date >= d1, CardEntry.entry_date <= d2).all()
+        dias = (min(d2, date.today()) - d1).days + 1
+        n_meses = max(round(dias / 30.44, 1), 1) if dias > 0 else 1
+        info = {"faturas_analisadas": sorted({_mes_br(e.billing_month) for e in entradas if e.billing_month}),
+                "fatura_aberta_parcial": None, "conta_media": lambda e: True,
+                "n_meses": n_meses, "base_media": f"{n_meses:g} mês(es) de compras".replace(".", ",")}
+        return entradas, info
+    meses = _meses_entre(periodo["de"], periodo["ate"])
+    entradas = base.filter(CardEntry.billing_month.in_(meses)).all()
+    # Médias só com faturas fechadas; se o período só tem a aberta (ou futuras), usa o que houver
+    fechados = {m for m in meses if m < atual}
+    media = fechados or set(meses)
+    presentes = {e.billing_month for e in entradas if e.billing_month in media}
+    n_meses = max(len(presentes), 1)
+    aberta = atual if atual in meses else None
+    info = {"faturas_analisadas": [_mes_br(m) for m in meses],
+            "fatura_aberta_parcial": _mes_br(aberta) if aberta else None,
+            "conta_media": lambda e: e.billing_month in media,
+            "n_meses": n_meses,
+            "base_media": (f"{n_meses} fatura(s) fechada(s)" if fechados else f"{n_meses} fatura(s)")}
+    return entradas, info
+
+
+def diagnostico_vazamentos(user_id, completo=False, periodo=None):
+    """completo=True devolve também todos os lançamentos de cada grupo (para a tela).
+    `periodo` = {"modo": "fatura"|"data", "de", "ate"}; None = últimas faturas (padrão)."""
+    periodo = periodo or periodo_padrao(user_id)
+    entradas, info = _lancamentos_periodo(user_id, periodo)
+    conta_media, n_meses = info["conta_media"], info["n_meses"]
 
     por_comerciante = defaultdict(lambda: {"total": 0.0, "qtd": 0, "meses": set(), "valores": [],
                                            "descricao": "", "parcelado": False})
@@ -290,7 +372,7 @@ def diagnostico_vazamentos(user_id, completo=False):
         if (e.kind == "parcelado") or (e.installments or 1) > 1:
             c["parcelado"] = True
 
-        if e.billing_month in fechados:
+        if conta_media(e):
             por_categoria[e.category or "Outros"] += v
             if e.expense_id and e.expense:
                 por_planejado[e.expense.description] += v
@@ -303,7 +385,7 @@ def diagnostico_vazamentos(user_id, completo=False):
                      "parcela": (f"{e.installment_no}/{e.installments}"
                                  if (e.installments or 1) > 1 else "")}
             itens_comerciante[k].append(cheio)
-            if e.billing_month in fechados:
+            if conta_media(e):
                 lanc["todos_fechados"].append(cheio)
                 lanc["cat:" + (e.category or "Outros")].append(cheio)
             if _tem(dn, KW_DELIVERY):
@@ -354,9 +436,12 @@ def diagnostico_vazamentos(user_id, completo=False):
         return round(sum(x["valor"] for x in lst), 2)
 
     resultado = {
-        "faturas_analisadas": [_mes_br(m) for m in janela],
-        "fatura_aberta_parcial": _mes_br(atual),
+        "periodo": dict(periodo),
+        "periodo_descricao": descrever_periodo(periodo),
+        "faturas_analisadas": info["faturas_analisadas"],
+        "fatura_aberta_parcial": info["fatura_aberta_parcial"],
         "meses_fechados_considerados": n_meses,
+        "base_das_medias": info["base_media"],
         "total_lancamentos": len(entradas),
         "gasto_medio_mensal_cartoes": round(sum(por_categoria.values()) / n_meses, 2),
         "media_mensal_por_categoria": {k: round(v / n_meses, 2) for k, v in
@@ -683,7 +768,7 @@ def _origem_divida(divida_id):
                       else "estimado pelo valor presente das parcelas restantes")}
 
 
-def montar_entrada(user_id, modulo):
+def montar_entrada(user_id, modulo, periodo=None):
     from app.models import Divida
     p = _perfil(user_id)
     rg = resumo_renda_gastos(user_id)
@@ -803,7 +888,9 @@ def montar_entrada(user_id, modulo):
             "Rendas), diga exatamente o que lançar no app para o plano ficar preciso."
         )
     elif modulo == "vazamentos":
-        dados = {"perfil": perfil, "renda_e_gastos": rg, "diagnostico_cartoes": diagnostico_vazamentos(user_id)}
+        diag = diagnostico_vazamentos(user_id, periodo=periodo)
+        dados = {"perfil": perfil, "renda_e_gastos": rg,
+                 "periodo_analisado": diag["periodo_descricao"], "diagnostico_cartoes": diag}
         tarefa = (
             "Atue como auditor de gastos pessoais. Quero achar vazamentos ocultos no orçamento mensal. "
             "Os dados vêm das faturas reais dos meus cartões (categorias, assinaturas prováveis, delivery, "
@@ -817,7 +904,9 @@ def montar_entrada(user_id, modulo):
             "3. O que NÃO cortar (gastos que parecem altos mas têm bom retorno para a família).\n"
             "4. **Plano de 30 dias** (Semana 1 a 4, com ações diárias/semanais curtas) que reduza gastos "
             "sem transformar a vida numa prisão financeira.\n"
-            "Ignore parcelas de compras antigas como 'vazamento' — elas já estão contratadas."
+            "Ignore parcelas de compras antigas como 'vazamento' — elas já estão contratadas.\n"
+            "Analise só o período escolhido (campo periodo_analisado) e diga qual foi no início da resposta; "
+            "os totais de delivery, tarifas etc. são do período inteiro e as médias são mensais."
         )
     elif modulo == "orcamento":
         renda = rg["renda_mensal"]
@@ -1014,10 +1103,10 @@ def chamar_ia(prompt):
 # ═════════════════════════════════════════════════════════════════════
 #  Execução em segundo plano
 # ═════════════════════════════════════════════════════════════════════
-def iniciar_analise(app, user_id, modulo):
+def iniciar_analise(app, user_id, modulo, periodo=None):
     from app import db
     from app.models import PlanejamentoAnalise
-    tarefa, dados = montar_entrada(user_id, modulo)
+    tarefa, dados = montar_entrada(user_id, modulo, periodo=periodo)
     entrada = json.dumps(dados, ensure_ascii=False, default=str)
     a = PlanejamentoAnalise(user_id=user_id, modulo=modulo, status="processando", entrada=entrada)
     db.session.add(a)

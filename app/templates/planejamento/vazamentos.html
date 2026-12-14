@@ -6,14 +6,40 @@
 <div class="page-header">
   <div class="page-title-wrap">
     <h1>🔎 O que o app achou nos cartões</h1>
-    <p>Faturas: {{ d.faturas_analisadas|join(', ') }} ({{ d.fatura_aberta_parcial }} ainda aberta). {{ d.total_lancamentos }} lançamentos.</p>
+    <p>Período: <strong>{{ d.periodo_descricao }}</strong>{% if d.fatura_aberta_parcial %} ({{ d.fatura_aberta_parcial }} ainda aberta){% endif %}. {{ d.total_lancamentos }} lançamentos · médias mensais sobre {{ d.base_das_medias }}.</p>
   </div>
   <div class="flex flex-gap">
     <a class="btn btn-ghost" href="{{ url_for('planejamento.index') }}">← Planejamento</a>
     {% if ultima %}<a class="btn btn-ghost" href="{{ url_for('planejamento.ver', analise_id=ultima.id) }}">Abrir última análise</a>{% endif %}
     <form method="POST" action="{{ url_for('planejamento.rodar', modulo='vazamentos') }}">
-      <button class="btn btn-primary" type="submit">Analisar com IA</button>
+      <input type="hidden" name="modo" value="{{ periodo.modo }}">
+      <input type="hidden" name="de" value="{{ periodo.de }}">
+      <input type="hidden" name="ate" value="{{ periodo.ate }}">
+      <button class="btn btn-primary" type="submit" title="A IA analisa só o período escolhido">Analisar com IA</button>
     </form>
+  </div>
+</div>
+
+<div class="card mb-3 periodo-box">
+  <form method="GET" id="form-periodo" class="periodo-form">
+    <strong style="margin-right:4px;">📅 Período</strong>
+    <label class="periodo-modo"><input type="radio" name="modo" value="fatura" {{ 'checked' if periodo.modo == 'fatura' }}> por fatura</label>
+    <label class="periodo-modo"><input type="radio" name="modo" value="data" {{ 'checked' if periodo.modo == 'data' }}> por data da compra</label>
+    <span class="periodo-campos" data-modo="fatura">
+      de <input type="month" name="de" value="{{ periodo.de if periodo.modo == 'fatura' else atalhos[2][1].de }}">
+      até <input type="month" name="ate" value="{{ periodo.ate if periodo.modo == 'fatura' else atalhos[2][1].ate }}">
+    </span>
+    <span class="periodo-campos" data-modo="data">
+      de <input type="date" name="de" value="{{ periodo.de if periodo.modo == 'data' else atalhos[6][1].de }}">
+      até <input type="date" name="ate" value="{{ periodo.ate if periodo.modo == 'data' else hoje_iso }}">
+    </span>
+    <button class="btn btn-primary btn-sm" type="submit">Aplicar</button>
+  </form>
+  <div class="periodo-atalhos">
+    {% for rotulo, p in atalhos %}
+      <a class="btn btn-ghost btn-sm {{ 'ativo' if p == periodo }}"
+         href="{{ url_for('planejamento.previa_vazamentos', **p) }}">{{ rotulo }}</a>
+    {% endfor %}
   </div>
 </div>
 
@@ -25,7 +51,7 @@ class="clicavel" data-grupo="{{ grupo }}" data-titulo="{{ titulo }}" role="butto
 <p class="text-faint text-small">Toque em qualquer card ou linha para ver os lançamentos.</p>
 
 <div class="grid grid-4 mb-3">
-  <div class="stat" {{ abre('todos_fechados', 'Todos os lançamentos (faturas fechadas)') }}>
+  <div class="stat" {{ abre('todos_fechados', 'Lançamentos que entram na média (' ~ d.base_das_medias ~ ')') }}>
     <div class="stat-label">Cartões / mês (média)</div><div class="stat-value" style="font-size:1.5rem;">{{ d.gasto_medio_mensal_cartoes|brl }}</div>
     <div class="stat-foot">{{ (L.todos_fechados or [])|length }} lançamentos ›</div></div>
   <div class="stat" {{ abre('delivery', 'Delivery') }}>
@@ -88,6 +114,12 @@ class="clicavel" data-grupo="{{ grupo }}" data-titulo="{{ titulo }}" role="butto
 </dialog>
 
 <style>
+  .periodo-form { display:flex; flex-wrap:wrap; gap:8px 12px; align-items:center; }
+  .periodo-form input[type=month], .periodo-form input[type=date] { padding:5px 8px; border-radius:8px;
+      border:1px solid var(--border); background:var(--surface, var(--bg-card)); color:var(--text); }
+  .periodo-modo { display:inline-flex; gap:4px; align-items:center; cursor:pointer; }
+  .periodo-atalhos { display:flex; flex-wrap:wrap; gap:6px; margin-top:10px; }
+  .periodo-atalhos .ativo { border:1px solid var(--accent); color:var(--accent); }
   .clicavel { cursor:pointer; transition:background .15s, border-color .15s; }
   .stat.clicavel:hover { border-color:var(--accent); }
   tr.clicavel:hover td { background:var(--bg-card-hover); }
@@ -96,6 +128,19 @@ class="clicavel" data-grupo="{{ grupo }}" data-titulo="{{ titulo }}" role="butto
   .dlg-lanc::backdrop { background:rgba(0,0,0,.6); }
 </style>
 <script>
+(function(){
+  var f = document.getElementById('form-periodo');
+  function modo(){ return f.querySelector('input[name=modo]:checked').value; }
+  function sync(){
+    f.querySelectorAll('.periodo-campos').forEach(function(sp){
+      var on = sp.dataset.modo === modo();
+      sp.style.display = on ? '' : 'none';
+      sp.querySelectorAll('input').forEach(function(i){ i.disabled = !on; i.required = on; });
+    });
+  }
+  f.querySelectorAll('input[name=modo]').forEach(function(r){ r.addEventListener('change', sync); });
+  sync();
+})();
 (function(){
   var LANC = {{ L|tojson }};
   var URL_EDIT = "{{ url_for('cards.edit_entry', card_id=999991, entry_id=999992) }}";
