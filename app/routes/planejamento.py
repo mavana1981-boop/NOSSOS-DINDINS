@@ -100,8 +100,12 @@ def rodar(modulo):
         user_id=current_user.id, modulo=modulo, status="processando").first()
     if em_curso and em_curso.created_at > datetime.utcnow() - timedelta(minutes=10):
         return redirect(url_for("planejamento.ver", analise_id=em_curso.id))
+    periodo = None
+    if modulo == "vazamentos" and request.form.get("de"):
+        periodo = pia.ler_periodo(current_user.id, request.form)
     try:
-        aid = pia.iniciar_analise(current_app._get_current_object(), current_user.id, modulo)
+        aid = pia.iniciar_analise(current_app._get_current_object(), current_user.id, modulo,
+                                  periodo=periodo)
     except Exception as e:
         db.session.rollback()
         flash(f"Não foi possível preparar a análise: {e}", "danger")
@@ -229,10 +233,27 @@ def excluir_divida(divida_id):
 @login_required
 def previa_vazamentos():
     """Mostra o que o app achou nos cartões antes de mandar para a IA."""
-    diag = pia.diagnostico_vazamentos(current_user.id, completo=True)
+    from datetime import date as _date
+    from app.utils import get_open_billing_month
+    periodo = pia.ler_periodo(current_user.id, request.args)
+    diag = pia.diagnostico_vazamentos(current_user.id, completo=True, periodo=periodo)
     ultima = PlanejamentoAnalise.query.filter_by(user_id=current_user.id, modulo="vazamentos")\
         .order_by(PlanejamentoAnalise.id.desc()).first()
-    return render_template("planejamento/vazamentos.html", d=diag, ultima=ultima)
+    hoje = _date.today()
+    atual = get_open_billing_month(current_user.id, hoje.strftime("%Y-%m"))
+    ant = pia._add_mes
+    atalhos = [
+        ("Fatura aberta", {"modo": "fatura", "de": atual, "ate": atual}),
+        ("Última fechada", {"modo": "fatura", "de": ant(atual, -1), "ate": ant(atual, -1)}),
+        ("Últimas 3 + aberta", {"modo": "fatura", "de": ant(atual, -3), "ate": atual}),
+        ("Últimas 6", {"modo": "fatura", "de": ant(atual, -6), "ate": ant(atual, -1)}),
+        ("Últimas 12", {"modo": "fatura", "de": ant(atual, -12), "ate": ant(atual, -1)}),
+        ("Este ano (compras)", {"modo": "data", "de": f"{hoje.year}-01-01", "ate": hoje.isoformat()}),
+        ("Últimos 30 dias", {"modo": "data", "de": (hoje - timedelta(days=29)).isoformat(),
+                             "ate": hoje.isoformat()}),
+    ]
+    return render_template("planejamento/vazamentos.html", d=diag, ultima=ultima,
+                           periodo=periodo, atalhos=atalhos, hoje_iso=hoje.isoformat())
 
 
 @planejamento_bp.route("/dividas/importar-gastos", methods=["POST"])
