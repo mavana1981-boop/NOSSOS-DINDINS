@@ -59,13 +59,23 @@ def _cronograma(uid, total_pluggy):
     usos = sorted(InvestimentoUso.query.filter_by(user_id=uid).all(),
                   key=lambda u: ((u.data_execucao or u.data) if u.executado else u.data, u.id))
     hoje = date.today()
+    ref_partida = cfg.atualizado_em if cfg else None
+
+    def _na_partida(u):
+        """Executado antes da última atualização do saldo de partida: já está nele."""
+        return bool(u.executado and ref_partida and (u.marcado_em is None or u.marcado_em <= ref_partida))
+
     linhas, corrente = [], partida
     exec_total = pend_total = entr_exec = entr_pend = 0.0
     for u in usos:
         plan = _f(u.valor_planejado) or 0
         real = (_f(u.valor_executado) if u.valor_executado is not None else plan) if u.executado else None
-        valor = real if u.executado else plan
         cred = bool(u.credito)
+        if _na_partida(u):
+            linhas.append({"u": u, "plan": plan, "real": real, "saldo": None, "cred": cred,
+                           "dif": real - plan, "atrasado": False, "na_partida": True})
+            continue
+        valor = real if u.executado else plan
         corrente += valor if cred else -valor
         if u.executado:
             if cred:
@@ -78,7 +88,7 @@ def _cronograma(uid, total_pluggy):
             pend_total += plan
         linhas.append({"u": u, "plan": plan, "real": real, "saldo": corrente, "cred": cred,
                        "dif": (real - plan) if u.executado else None,
-                       "atrasado": (not u.executado) and u.data < hoje})
+                       "atrasado": (not u.executado) and u.data < hoje, "na_partida": False})
     saldo_atual = partida - exec_total + entr_exec
     final = saldo_atual - pend_total + entr_pend
     base = (partida + entr_exec + entr_pend) or 1
@@ -173,6 +183,7 @@ def cronograma_saldo():
         cfg = InvestimentoCronogramaCfg(user_id=uid)
         db.session.add(cfg)
     cfg.saldo_inicial = v
+    cfg.atualizado_em = datetime.utcnow()   # o que já foi executado passa a contar como incluído
     db.session.commit()
     flash("Saldo de partida do cronograma atualizado.", "info")
     return _volta()
@@ -207,7 +218,12 @@ def cronograma_salvar(uso_id):
     u.data, u.descricao, u.valor_planejado = d, desc[:200], v
     u.credito = request.form.get("tipo") == "credito"
     u.obs = (request.form.get("obs") or "").strip()[:300] or None
+    era_executado = u.executado
     u.executado = bool(request.form.get("executado"))
+    if u.executado and not era_executado:
+        u.marcado_em = datetime.utcnow()
+    elif not u.executado:
+        u.marcado_em = None
     if u.executado:
         u.valor_executado = _valor(request.form.get("valor_executado"))
         u.data_execucao = _data(request.form.get("data_execucao")) or u.data_execucao or date.today()
@@ -222,11 +238,12 @@ def cronograma_salvar(uso_id):
 def cronograma_executar(uso_id):
     u = _meu(uso_id)
     if u.executado:
-        u.executado, u.valor_executado, u.data_execucao = False, None, None
+        u.executado, u.valor_executado, u.data_execucao, u.marcado_em = False, None, None, None
     else:
         u.executado = True
         u.valor_executado = _valor(request.form.get("valor_executado"))
         u.data_execucao = date.today()
+        u.marcado_em = datetime.utcnow()
     db.session.commit()
     return _volta()
 
