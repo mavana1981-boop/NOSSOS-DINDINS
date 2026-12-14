@@ -301,6 +301,24 @@ def _data(s):
     return datetime.fromisoformat(str(s).replace("Z", "+00:00")).date()
 
 
+def _duplicata_existente(card, valor, entry_date, desc, total_parc, parc_no,
+                         billing_month, ids_vivos, desde):
+    """Lançamento já existente que é esta mesma compra com outro nome, ou None.
+    Não casa com lançamento de outra transação que o banco ainda informa."""
+    from app.utils import achar_duplicata
+
+    def _outra_tx_real(e):
+        if not e.pluggy_tx_id:
+            return False
+        if e.pluggy_tx_id in ids_vivos:
+            return True
+        # Fora da janela consultada não dá para saber se a tx sumiu: não mexe
+        return not e.entry_date or e.entry_date < desde
+
+    return achar_duplicata(card.id, valor, entry_date, desc, total_parc, parc_no,
+                           billing_month, ignorar=_outra_tx_real)
+
+
 def sincronizar_link(api_key, link, diag=None):
     """Importa compras novas de um cartão vinculado. Retorna (batch_id, qtde).
 
@@ -336,6 +354,10 @@ def sincronizar_link(api_key, link, diag=None):
             CardEntry.status != "excluido",
         ).all()
     }
+
+    # Transações que o banco informa agora: um lançamento com um desses ids é
+    # outra compra real (não duplicata), mesmo com valor e data iguais.
+    ids_vivos = {tx["id"] for tx in txs}
 
     batch_id = "of" + uuid.uuid4().hex[:6]
     qtde = 0
@@ -383,6 +405,22 @@ def sincronizar_link(api_key, link, diag=None):
         # Recuo = a fatura anterior fechou depois da compra: fica nela mesmo fechada
         billing_month = (_bm_aj if _bm_aj < _bm_calc
                          else get_open_billing_month(link.user_id, _bm_aj))
+
+        # Mesma compra já lançada com outro nome (Carteira/Ourocard/PDF, ou a versão
+        # PENDENTE desta compra, que muda de id ao ser postada): só confirma.
+        _dup = _duplicata_existente(card, valor, entry_date, desc, total_parc, parc_no,
+                                    billing_month, ids_vivos, desde)
+        if _dup:
+            from app import carteira as _cart, ourocard as _ouro
+            _dup.pluggy_tx_id = tx["id"]
+            _n = (_dup.notes or "").replace(" (compra pendente na fatura)", "")
+            _n = _n.replace(_cart.MARCA_AGUARDANDO, _cart.MARCA_CONFIRMADO)
+            _n = _n.replace(_ouro.MARCA_AGUARDANDO, _ouro.MARCA_CONFIRMADO)
+            _dup.notes = (_n + f" · ✓ mesma compra no Open Finance: {desc}")[:2000]
+            ids_existentes.add(tx["id"])
+            diag["ja_lancadas"] += 1
+            diag["duplicatas_evitadas"] = diag.get("duplicatas_evitadas", 0) + 1
+            continue
 
         db.session.add(CardEntry(
             card_id=card.id,

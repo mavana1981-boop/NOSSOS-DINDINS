@@ -59,6 +59,14 @@
   </div>
 </div>
 
+{% if qtd_dup_suspeitas %}
+<a href="{{ url_for('cards.duplicados') }}" class="card mb-3"
+   style="display:block;border-left:4px solid var(--gold);padding:10px 14px;text-decoration:none;color:inherit;">
+  ⚠️ <strong>{{ qtd_dup_suspeitas }} possível(is) duplicidade(s)</strong> a partir de {{ mes_label }}
+  — mesma compra lançada duas vezes com nomes diferentes. <span style="color:var(--gold);">Revisar →</span>
+</a>
+{% endif %}
+
 {% if cards %}
 <div class="grid grid-2 mb-3">
   {% for card in cards %}

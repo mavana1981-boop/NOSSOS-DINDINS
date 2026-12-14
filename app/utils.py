@@ -1333,3 +1333,154 @@ def exclusoes_fluxo(user_id):
     except Exception as e:
         print(f"[fluxo_exclusao] erro ao ler: {e}")
         return set()
+
+
+# ─────────────────────────────────────────────────────────────
+#  Duplicidade "suave" de lançamentos de cartão
+#  A mesma compra chega por fontes diferentes (Carteira do Google,
+#  Ourocard, Pluggy pendente → postada, PDF) com o nome escrito de
+#  outro jeito: "Royal Tulip" × "ROYAL TULIP BRASILIA AL",
+#  "Botequim" × "ZIG*Boteco do Quintal", "MORA DIA" × "MORA".
+#  Critério: mesmo cartão, mesmo valor, data a até 3 dias e nome
+#  parecido — ou mesmo dia (aí o nome pode ser qualquer um).
+#  Parcela k/N × lançamento avulso com "k/N" no nome: mesma fatura.
+# ─────────────────────────────────────────────────────────────
+from datetime import timedelta, date  # noqa: E402
+JANELA_DUP_DIAS = 3
+_PALAVRAS_GENERICAS_DUP = _PALAVRAS_IGNORAR | {
+    "AUTO", "POSTO", "LOJA", "LOJAS", "MERCADO", "SUPERMERCADO", "FARMACIA", "DROGARIA",
+    "RESTAURANTE", "SHOP", "STORE", "CENTER", "CASA", "COMERCIAL", "SERVICOS", "PAGAMENTOS",
+    "PAGAMEN", "GOOGLE", "APPLE", "BILL", "MARKETPLACE", "DIGITAL", "ONLINE",
+}
+_RX_KN = _re_parc.compile(r"(?<!\d)(\d{1,2})\s*/\s*(\d{1,2})(?!\d)")
+
+
+def _palavras_dup(s):
+    return {w for w in palavras_desc(s) if w not in _PALAVRAS_GENERICAS_DUP}
+
+
+def _compacto(s):
+    import unicodedata as _ud
+    s = _ud.normalize("NFKD", (s or "").upper()).encode("ascii", "ignore").decode()
+    s = _re_parc.sub(r"^[A-Z]{2,6}\s*\*\s*", "", s)   # IFD*, ZIG*, EC*, MP*…
+    return _re_parc.sub(r"[^A-Z]", "", s)
+
+
+def descricoes_parecidas(a, b):
+    """Nomes que podem ser a mesma loja escrita de jeitos diferentes."""
+    if norm_desc_parcela(a) == norm_desc_parcela(b):
+        return True
+    pa, pb = _palavras_dup(a), _palavras_dup(b)
+    if pa & pb:
+        return True
+    if any(x[:4] == y[:4] for x in pa for y in pb):   # BOTEQUIM × BOTECO
+        return True
+    ca, cb = _compacto(a), _compacto(b)
+    if len(ca) >= 5 and len(cb) >= 5 and (ca in cb or cb in ca):
+        return True
+    return False
+
+
+def _kn_na_desc(desc):
+    m = _RX_KN.search(desc or "")
+    if not m:
+        return None
+    k, n = int(m.group(1)), int(m.group(2))
+    return (k, n) if 1 <= k <= n and n >= 2 else None
+
+
+def duplicata_suspeita(a, b):
+    """True se os dois lançamentos (CardEntry ou objetos com os mesmos campos)
+    parecem a mesma compra lançada duas vezes."""
+    if a.card_id != b.card_id:
+        return False
+    va, vb = Decimal(str(a.amount or 0)), Decimal(str(b.amount or 0))
+    pa, pb = int(a.installments or 1) > 1, int(b.installments or 1) > 1
+    if pa or pb:
+        if abs(va - vb) > Decimal("0.02") or (a.billing_month or "") != (b.billing_month or ""):
+            return False
+        if pa and pb:
+            return False   # parcelados × parcelados: tratado na outra seção da página
+        parc, avulso = (a, b) if pa else (b, a)
+        kn = _kn_na_desc(avulso.description)
+        return (kn == (int(parc.installment_no or 1), int(parc.installments or 1))
+                and descricoes_parecidas(parc.description, avulso.description))
+    if va != vb or not a.entry_date or not b.entry_date:
+        return False
+    dias = abs((a.entry_date - b.entry_date).days)
+    if dias > JANELA_DUP_DIAS:
+        return False
+    if dias == 0:
+        return True
+    # Duas transações distintas do banco em dias diferentes: compras repetidas reais
+    # (ex.: o mesmo café em dias seguidos), não duplicata.
+    if getattr(a, "pluggy_tx_id", None) and getattr(b, "pluggy_tx_id", None):
+        return False
+    return descricoes_parecidas(a.description, b.description)
+
+
+def achar_duplicata(card_id, amount, entry_date, description, installments=1,
+                    installment_no=1, billing_month=None, ignorar=None, filtro=None):
+    """Lançamento já existente (não excluído) que parece a mesma compra, ou None.
+    `ignorar(e)` → True descarta o candidato (ex.: outra transação real do banco)."""
+    from types import SimpleNamespace
+    from app.models import CardEntry
+    novo = SimpleNamespace(card_id=card_id, amount=amount, entry_date=entry_date,
+                           description=description, installments=installments,
+                           installment_no=installment_no, billing_month=billing_month)
+    q = CardEntry.query.filter(CardEntry.card_id == card_id, CardEntry.status != "excluido")
+    conds = [db.and_(CardEntry.entry_date >= entry_date - timedelta(days=JANELA_DUP_DIAS),
+                     CardEntry.entry_date <= entry_date + timedelta(days=JANELA_DUP_DIAS))]
+    if billing_month:
+        conds.append(CardEntry.billing_month == billing_month)
+    q = q.filter(db.or_(*conds))
+    if filtro is not None:
+        q = q.filter(filtro)
+    cands = [e for e in q.all() if duplicata_suspeita(novo, e) and not (ignorar and ignorar(e))]
+    if not cands:
+        return None
+    return min(cands, key=lambda e: (abs((e.entry_date - entry_date).days), e.id))
+
+
+def grupos_duplicatas_suspeitas(user_id, desde_mes=None):
+    """Grupos de lançamentos ativos que parecem a mesma compra (para revisão).
+    Cada grupo vem ordenado com o lançamento a manter primeiro (o do Open Finance,
+    depois o já classificado, depois o mais antigo)."""
+    from collections import defaultdict
+    from app.models import CardEntry
+    q = CardEntry.query.filter(CardEntry.user_id == user_id,
+                               CardEntry.status.in_(("ativo", "em_avaliacao")))
+    if desde_mes:
+        q = q.filter(CardEntry.billing_month >= desde_mes)
+    entries = q.order_by(CardEntry.id).all()
+
+    baldes = defaultdict(list)
+    for e in entries:
+        baldes[(e.card_id, int(round(float(e.amount or 0))))].append(e)
+
+    pai = {e.id: e.id for e in entries}
+
+    def raiz(i):
+        while pai[i] != i:
+            pai[i] = pai[pai[i]]
+            i = pai[i]
+        return i
+
+    for itens in baldes.values():
+        for i in range(len(itens)):
+            for j in range(i + 1, len(itens)):
+                if duplicata_suspeita(itens[i], itens[j]):
+                    ra, rb = raiz(itens[i].id), raiz(itens[j].id)
+                    if ra != rb:
+                        pai[max(ra, rb)] = min(ra, rb)
+
+    grupos = defaultdict(list)
+    for e in entries:
+        grupos[raiz(e.id)].append(e)
+
+    def chave_manter(e):
+        return (0 if e.pluggy_tx_id else 1, 0 if e.status == "ativo" else 1, e.id)
+
+    saida = [sorted(g, key=chave_manter) for g in grupos.values() if len(g) > 1]
+    saida.sort(key=lambda g: (g[0].entry_date or date.min), reverse=True)
+    return saida
