@@ -863,5 +863,8 @@ class InvestimentoUso(db.Model):
     executado       = db.Column(db.Boolean, nullable=False, default=False)
     valor_executado = db.Column(db.Numeric(14, 2))                    # quanto saiu de fato (vazio = igual ao planejado)
     data_execucao   = db.Column(db.Date)
+    # Quando foi marcado como executado/recebido. Se for antes da última atualização do saldo
+    # de partida (ou vazio = marcado antes deste campo existir), já está contido nele.
+    marcado_em      = db.Column(db.DateTime)
     obs             = db.Column(db.String(300))
     criado_em       = db.Column(db.DateTime, default=datetime.utcnow)

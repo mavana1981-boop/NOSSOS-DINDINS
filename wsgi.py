@@ -177,6 +177,7 @@ def bootstrap():
         _ensure_column("payment_items", "due_date", "DATE")
         _ensure_column("payment_card_status", "amount_override", "NUMERIC(12,2)")
         _ensure_column("investimento_usos", "credito", "BOOLEAN NOT NULL DEFAULT FALSE")
+        _ensure_column("investimento_usos", "marcado_em", "TIMESTAMP")
         # Tabela de regras de categorização por estabelecimento
         with db.engine.connect() as _conn2:
             _conn2.execute(text("""

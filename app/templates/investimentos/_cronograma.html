@@ -65,7 +65,7 @@
     <td>{% if l.cred %}<span class="cr-chip pos">↑ entrada</span>{% else %}<span class="cr-chip">↓ saída</span>{% endif %}</td>
     <td class="n {{ ('pos' if l.cred else 'neg') if not u.executado }}">{% if u.executado %}—{% else %}{{ '+' if l.cred else '−' }}{{ l.plan|brl }}{% endif %}</td>
     <td class="n {{ ('pos' if l.cred else 'neg') if u.executado }}">{% if u.executado %}{{ '+' if l.cred else '−' }}{{ l.real|brl }}{% if l.dif and (l.dif|abs) >= 0.01 %}<br><span class="{{ ('pos' if l.dif > 0 else 'neg') if l.cred else ('neg' if l.dif > 0 else 'pos') }}" style="font-size:.72rem">{{ '+' if l.dif > 0 }}{{ l.dif|brl }}</span>{% endif %}{% else %}—{% endif %}</td>
-    <td class="n"><b class="{{ 'neg' if l.saldo < 0 }}">{{ l.saldo|brl }}</b></td>
+    <td class="n">{% if l.na_partida %}<span class="text-dim" style="font-size:.74rem">já no saldo de partida</span>{% else %}<b class="{{ 'neg' if l.saldo < 0 }}">{{ l.saldo|brl }}</b>{% endif %}</td>
     <td><div class="cr-acts">
       <form method="POST" action="{{ url_for('investimentos.cronograma_executar', uso_id=u.id) }}">
         <button class="cr-btn {{ '' if u.executado else 'go' }}" type="submit">{{ 'Desfazer' if u.executado else ('✓ Recebido' if l.cred else '✓ Executar') }}</button></form>
