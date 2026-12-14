@@ -59,11 +59,11 @@
   </tr></thead><tbody>
   {% for l in crono.linhas %}{% set u = l.u %}
   <tr class="{{ 'ok' if u.executado }}{{ ' late' if l.atrasado }}" id="uso-{{ u.id }}">
-    <td style="white-space:nowrap">{{ u.data.strftime('%d/%m/%Y') }}</td>
+    <td style="white-space:nowrap">{% if u.executado %}{{ (u.data_execucao or u.data).strftime('%d/%m/%Y') }}{% if u.data_execucao and u.data_execucao != u.data %}<br><span class="text-dim" style="font-size:.72rem">previsto {{ u.data.strftime('%d/%m/%Y') }}</span>{% endif %}{% else %}{{ u.data.strftime('%d/%m/%Y') }}{% endif %}</td>
     <td class="desc"><b>{{ u.descricao }}</b>{% if u.obs %}<br><span class="text-dim" style="font-size:.74rem">{{ u.obs }}</span>{% endif %}
       {% if u.executado %}<br><span class="cr-chip">✓ {{ 'recebido' if l.cred else 'executado' }}{% if u.data_execucao %} em {{ u.data_execucao.strftime('%d/%m') }}{% endif %}</span>{% endif %}</td>
     <td>{% if l.cred %}<span class="cr-chip pos">↑ entrada</span>{% else %}<span class="cr-chip">↓ saída</span>{% endif %}</td>
-    <td class="n {{ 'pos' if l.cred else 'neg' }}">{{ '+' if l.cred else '−' }}{{ l.plan|brl }}</td>
+    <td class="n {{ ('pos' if l.cred else 'neg') if not u.executado }}">{% if u.executado %}—{% else %}{{ '+' if l.cred else '−' }}{{ l.plan|brl }}{% endif %}</td>
     <td class="n {{ ('pos' if l.cred else 'neg') if u.executado }}">{% if u.executado %}{{ '+' if l.cred else '−' }}{{ l.real|brl }}{% if l.dif and (l.dif|abs) >= 0.01 %}<br><span class="{{ ('pos' if l.dif > 0 else 'neg') if l.cred else ('neg' if l.dif > 0 else 'pos') }}" style="font-size:.72rem">{{ '+' if l.dif > 0 }}{{ l.dif|brl }}</span>{% endif %}{% else %}—{% endif %}</td>
     <td class="n"><b class="{{ 'neg' if l.saldo < 0 }}">{{ l.saldo|brl }}</b></td>
     <td><div class="cr-acts">

@@ -54,8 +54,10 @@ def _cronograma(uid, total_pluggy):
     Saldo atual = partida − saídas executadas + entradas recebidas."""
     cfg = InvestimentoCronogramaCfg.query.filter_by(user_id=uid).first()
     partida = _f(cfg.saldo_inicial) if cfg else total_pluggy
-    usos = (InvestimentoUso.query.filter_by(user_id=uid)
-            .order_by(InvestimentoUso.data, InvestimentoUso.id).all())
+    # Já executado/recebido sai do planejado: entra no cronograma na data em que de fato
+    # aconteceu (não na prevista), para o saldo corrente refletir o dinheiro que já entrou/saiu.
+    usos = sorted(InvestimentoUso.query.filter_by(user_id=uid).all(),
+                  key=lambda u: ((u.data_execucao or u.data) if u.executado else u.data, u.id))
     hoje = date.today()
     linhas, corrente = [], partida
     exec_total = pend_total = entr_exec = entr_pend = 0.0
