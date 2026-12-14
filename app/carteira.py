@@ -407,6 +407,24 @@ def _mesma_compra_outra_fonte(user_id, card, valor, fonte):
     return None
 
 
+def _ja_lancada_por_outra_via(card, valor, loja):
+    """Lançamento não vindo de notificação (Open Finance/PDF/manual) com o mesmo
+    valor, de hoje ou ontem, e nome parecido (ou do mesmo dia)."""
+    from app.agente_andamento import hoje_brasilia
+    from app.models import CardEntry
+    from app.utils import achar_duplicata
+    from app import db
+    hoje = hoje_brasilia()
+    # O aviso chega na hora da compra: a mesma compra vinda do banco só pode ter
+    # data de hoje (ou de ontem, perto da meia-noite). Mais antiga = outra compra.
+    filtro = db.and_(
+        db.or_(CardEntry.origem.is_(None), CardEntry.origem != "carteira"),
+        CardEntry.entry_date >= hoje - timedelta(days=1),
+        CardEntry.entry_date <= hoje,
+    )
+    return achar_duplicata(card.id, valor, hoje, loja or "", filtro=filtro)
+
+
 def _avisar_sem_lancamento(reg, eh_ouro):
     """Push quando uma notificação de compra chegou mas não virou lançamento."""
     try:
@@ -493,6 +511,18 @@ def receber(user_id, titulo, texto, app_origem=None, fonte="carteira"):
         db.session.commit()
         if mudou:
             avisar_pendentes([outra])
+        return reg
+
+    # A compra já entrou por outro caminho (Open Finance, PDF, digitada) com outro nome
+    ja = _ja_lancada_por_outra_via(card, info["valor"], info["loja"])
+    if ja:
+        reg.resultado = "duplicada"
+        reg.detalhe = (("💳 Ourocard · " if eh_ouro else "")
+                       + f"mesma compra já lançada: {ja.description} em "
+                       + f"{ja.entry_date.strftime('%d/%m')} (lançamento {ja.id})")
+        reg.entry_id = ja.id
+        db.session.add(reg)
+        db.session.commit()
         return reg
 
     try:

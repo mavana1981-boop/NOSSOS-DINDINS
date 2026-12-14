@@ -442,7 +442,15 @@ def list_cards():
         user_id=current_user.id
     ).order_by(ClosedMonth.billing_month.desc()).all()
 
+    try:
+        from app.utils import grupos_duplicatas_suspeitas as _gds
+        qtd_dup_suspeitas = len(_gds(current_user.id, desde_mes=mes_filter))
+    except Exception as _ex:
+        print(f"[cards] duplicatas suspeitas: {_ex}")
+        qtd_dup_suspeitas = 0
+
     return render_template("cards/list.html", cards=cards,
+                           qtd_dup_suspeitas=qtd_dup_suspeitas,
                            consolidated=consolidated_sorted,
                            total_geral=total_geral,
                            hh_consolidated=hh_consolidated_sorted,
@@ -2189,7 +2197,20 @@ def duplicados():
                 })
 
     dup_parcelados.sort(key=lambda x: x["count"], reverse=True)
-    dup_pontuais = []  # não checa pontuais
+    # Mesma compra lançada duas vezes com nomes diferentes (Carteira × Open Finance,
+    # pendente × postada, PDF…): mesmo cartão e valor, até 3 dias, nome parecido.
+    from app.utils import grupos_duplicatas_suspeitas as _gds, add_meses_bm as _amb_d
+    _desde = _amb_d(date.today().strftime("%Y-%m"), -2)
+    dup_pontuais = []
+    for itens in _gds(current_user.id, desde_mes=_desde):
+        e0 = itens[0]
+        dup_pontuais.append({
+            "label": (f"{e0.card.name if e0.card else ''} · "
+                      f"{e0.entry_date.strftime('%d/%m') if e0.entry_date else '?'} — "
+                      f"R$ {float(e0.amount):.2f}".replace(".", ",")),
+            "entries": itens,
+            "count": len(itens),
+        })
 
     # Duplicatas no menu Parcelados (planned_installments)
     from app.models import PlannedInstallment as _PI
@@ -2263,7 +2284,7 @@ def apagar_por_descricao():
             continue
         try:
             e = CardEntry.query.get(int(id_str))
-            if e and e.user_id == current_user.id and e.status == "ativo":
+            if e and e.user_id == current_user.id and e.status in ("ativo", "em_avaliacao"):
                 e.status = "excluido"
                 count += 1
         except Exception:

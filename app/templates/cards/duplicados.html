@@ -179,7 +179,7 @@
 {% endif %}
 
 {% if dup_pontuais %}
-<h3 style="margin:16px 0 8px;">💳 Avulsos duplicados — mesma data e valor ({{ dup_pontuais|length }})</h3>
+<h3 style="margin:16px 0 8px;">💳 Mesma compra lançada duas vezes — mesmo cartão e valor, até 3 dias, nome parecido ({{ dup_pontuais|length }})</h3>
 {% for g in dup_pontuais %}
 {% set gid = 'pont_' + loop.index|string %}
 <div class="card mb-2" id="grupo-{{ gid }}">
