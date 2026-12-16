@@ -76,6 +76,31 @@ def bootstrap():
         _ensure_column("card_month_history", "card_id", "INTEGER REFERENCES cards(id)")
         _ensure_column("card_month_history", "snapshot", "TEXT")
         _ensure_column("card_month_history", "entry_count", "INTEGER DEFAULT 0")
+        # Coluna legada snapshot_json (do antigo "Virar mês") era NOT NULL e
+        # quebrava o "Fechar mês" do cartão, que grava em `snapshot`.
+        # Também troca o UNIQUE antigo (user_id, billing_month) pelo por cartão.
+        for _sql_cmh in (
+            "DO $$ BEGIN "
+            "IF EXISTS (SELECT 1 FROM information_schema.columns "
+            "WHERE table_name='card_month_history' AND column_name='snapshot_json') "
+            "THEN ALTER TABLE card_month_history ALTER COLUMN snapshot_json DROP NOT NULL; "
+            "END IF; END $$",
+            "ALTER TABLE card_month_history "
+            "DROP CONSTRAINT IF EXISTS card_month_history_user_id_billing_month_key",
+            "DO $$ BEGIN "
+            "IF NOT EXISTS (SELECT 1 FROM pg_constraint "
+            "WHERE conname = 'card_month_history_user_id_card_id_billing_month_key') "
+            "THEN ALTER TABLE card_month_history ADD CONSTRAINT "
+            "card_month_history_user_id_card_id_billing_month_key "
+            "UNIQUE(user_id, card_id, billing_month); "
+            "END IF; END $$",
+        ):
+            try:
+                with db.engine.connect() as _cc_cmh:
+                    _cc_cmh.execute(text(_sql_cmh))
+                    _cc_cmh.commit()
+            except Exception as _e_cmh:
+                print(f"[migrate] card_month_history: {_e_cmh}")
         # Corrigir constraint: de UNIQUE(user_id) para UNIQUE(user_id, mes_ref)
         try:
             with db.engine.connect() as _conn_fix:

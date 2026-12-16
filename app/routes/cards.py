@@ -2108,7 +2108,13 @@ def fechar_mes(card_id):
         snapshot=snapshot,
     )
     db.session.add(hist)
-    db.session.commit()
+    try:
+        db.session.commit()
+    except Exception as _e_fm:
+        db.session.rollback()
+        print(f"[fechar_mes] erro ao salvar histórico: {_e_fm}")
+        flash("Não foi possível fechar o mês agora (erro ao salvar o histórico). Tente de novo em instantes.", "danger")
+        return redirect(url_for("cards.detail_card", card_id=card_id, mes=mes))
 
     flash(f"Mês {mes} fechado com {count} lançamentos — total {total:,.2f}.", "success")
     return redirect(url_for("cards.detail_card", card_id=card_id, mes=mes))
