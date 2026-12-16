@@ -15,6 +15,7 @@ Fluxo:
 """
 import json
 import os
+import re
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -278,17 +279,38 @@ def registrar_item(user_id, item_id):
 
 # ── Sincronização ────────────────────────────────────────────────────────────
 
+_RX_PAGAMENTO = re.compile(r"PAGAMENTO|\bPGTO\b|OBRIGADO PELO PAG", re.I)
+
+
 def _motivo_ignorar(tx):
-    """None se for compra a importar; senão, o motivo de ignorar."""
+    """None se for compra/crédito a importar; senão, o motivo de ignorar."""
     # Compras PENDING (fatura aberta no Open Finance) também são importadas;
     # a duplicidade quando viram POSTED é barrada pelo dedup (descrição, valor, data).
     valor = float(tx.get("amount") or 0)
-    tipo = (tx.get("type") or "").upper()
-    # Em conta de cartão na Pluggy: valor positivo = compra; negativo = pagamento/estorno.
-    if valor > 0 or (valor < 0 and tipo == "DEBIT" and "PAGAMENTO" not in
-                     (tx.get("description") or "").upper()):
-        return None
-    return "pagamento/estorno"
+    desc = tx.get("description") or ""
+    # Pagamento da fatura nunca entra; estornos, ajustes e "IOF Zero" entram
+    # como crédito (valor negativo), porque abatem o total da fatura.
+    if valor == 0 or _RX_PAGAMENTO.search(desc):
+        return "pagamento/estorno"
+    return None
+
+
+def _eh_credito(tx):
+    """Em conta de cartão na Pluggy: valor positivo = compra; negativo = crédito,
+    salvo quando o banco marca como DEBIT (alguns bancos invertem o sinal)."""
+    valor = float(tx.get("amount") or 0)
+    return valor < 0 and (tx.get("type") or "").upper() != "DEBIT"
+
+
+def _valor_em_reais(tx):
+    """Compra internacional: a Pluggy manda `amount` na moeda original (ex.: USD)
+    e o valor convertido em `amountInAccountCurrency`. O que vai à fatura é o
+    valor em reais."""
+    moeda = (tx.get("currencyCode") or "BRL").upper()
+    conv = tx.get("amountInAccountCurrency")
+    if moeda != "BRL" and conv not in (None, ""):
+        return abs(float(conv))
+    return abs(float(tx.get("amount") or 0))
 
 
 def _eh_compra(tx):
@@ -346,18 +368,23 @@ def sincronizar_link(api_key, link, diag=None):
         .filter(CardEntry.card_id == card.id, CardEntry.pluggy_tx_id.isnot(None)).all()
     }
     # Dedup "suave" contra lançamentos manuais/PDF: (descrição, valor, data)
-    existentes_suaves = {
+    # Transações que o banco informa agora: um lançamento com um desses ids é
+    # outra compra real (não duplicata), mesmo com valor e data iguais.
+    ids_vivos = {tx["id"] for tx in txs}
+
+    # Dedup "suave" contra lançamentos manuais/PDF: (descrição, valor, data).
+    # Conta quantos há de cada (duas compras iguais no mesmo dia são normais:
+    # café, IOF) e não conta os que já são outra transação viva do banco.
+    from collections import Counter as _Counter
+    existentes_suaves = _Counter(
         (e.description[:40].upper().strip(), str(round(float(e.amount), 2)), e.entry_date)
         for e in CardEntry.query.filter(
             CardEntry.card_id == card.id,
             CardEntry.entry_date >= desde,
             CardEntry.status != "excluido",
         ).all()
-    }
-
-    # Transações que o banco informa agora: um lançamento com um desses ids é
-    # outra compra real (não duplicata), mesmo com valor e data iguais.
-    ids_vivos = {tx["id"] for tx in txs}
+        if not (e.pluggy_tx_id and e.pluggy_tx_id in ids_vivos)
+    )
 
     batch_id = "of" + uuid.uuid4().hex[:6]
     qtde = 0
@@ -372,14 +399,17 @@ def sincronizar_link(api_key, link, diag=None):
             continue
         meta = tx.get("creditCardMetadata") or {}
         entry_date = _data(tx.get("date")) or ate
-        valor = Decimal(str(abs(float(tx.get("amount") or 0)))).quantize(Decimal("0.01"))
+        valor = Decimal(str(_valor_em_reais(tx))).quantize(Decimal("0.01"))
         if valor <= 0:
             continue
+        credito = _eh_credito(tx)
+        if credito:
+            valor = -valor
         desc = (tx.get("description") or tx.get("descriptionRaw") or "Sem descrição").strip()[:160]
         # Compra que já entrou pela notificação da Carteira do Google: só confirma
         _tp = int(meta.get("totalInstallments") or 1)
         _pn = int(meta.get("installmentNumber") or 1)
-        if _pn == 1:
+        if _pn == 1 and not credito:
             from app.carteira import casar_com_pluggy as _ccp
             _casado = _ccp(card, valor, entry_date, tx["id"], _tp, _pn, desc=desc)
             if _casado:
@@ -387,24 +417,39 @@ def sincronizar_link(api_key, link, diag=None):
                 ids_existentes.add(tx["id"])
                 diag["confirmadas_carteira"] = diag.get("confirmadas_carteira", 0) + 1
                 continue
-        if (desc[:40].upper(), str(round(float(valor), 2)), entry_date) in existentes_suaves:
+        _ks = (desc[:40].upper(), str(round(float(valor), 2)), entry_date)
+        if existentes_suaves.get(_ks, 0) > 0:
+            existentes_suaves[_ks] -= 1
             diag["ja_lancadas"] += 1
             continue
 
         total_parc = int(meta.get("totalInstallments") or 1)
         parc_no = int(meta.get("installmentNumber") or 1)
-        # Parcela 2+ já foi lançada automaticamente a partir da 1ª — ignorar
-        from app.utils import e_parcela_seguinte_importada as _epsi
-        if _epsi(total_parc, parc_no):
-            diag["parcelas_seguintes"] = diag.get("parcelas_seguintes", 0) + 1
-            continue
         yr, mo = get_billing_month(entry_date, card.closing_day)
-        from app.utils import ajustar_fatura_por_fechamento as _afpf
+        from app.utils import (ajustar_fatura_por_fechamento as _afpf, add_meses_bm as _amb,
+                               e_encargo_fatura as _eef, fechamentos_usuario as _fu)
         _bm_calc = f"{yr}-{mo:02d}"
-        _bm_aj = _afpf(link.user_id, entry_date, _bm_calc, permitir_recuar=True)
-        # Recuo = a fatura anterior fechou depois da compra: fica nela mesmo fechada
-        billing_month = (_bm_aj if _bm_aj < _bm_calc
-                         else get_open_billing_month(link.user_id, _bm_aj))
+        # Parcela K/N vem com a data da compra original: a fatura é a da compra + (K-1)
+        if total_parc > 1 and parc_no > 1 and entry_date < ate - timedelta(days=45):
+            _bm_calc = _amb(_bm_calc, parc_no - 1)
+        _bm_aj = _afpf(link.user_id, entry_date, _bm_calc, permitir_recuar=True,
+                       description=desc)
+        if _eef(desc) and _fu(link.user_id).get(_bm_aj) == entry_date:
+            # Multa/juros lançados no dia do fechamento: ficam na fatura que fechou
+            billing_month = _bm_aj
+        else:
+            # Recuo = a fatura anterior fechou depois da compra: fica nela mesmo fechada
+            billing_month = (_bm_aj if _bm_aj < _bm_calc
+                             else get_open_billing_month(link.user_id, _bm_aj))
+        # Parcela 2+ só é ignorada se a série já tem essa parcela (gerada a partir
+        # da 1ª). Compra antiga cuja 1ª parcela nunca entrou no app é importada a
+        # partir da parcela atual, e as seguintes são geradas dela.
+        if total_parc > 1 and parc_no > 1:
+            from app.utils import parcela_ja_lancada as _pjl
+            if _pjl(card.id, link.user_id, desc, total_parc, parc_no, valor, billing_month):
+                diag["parcelas_seguintes"] = diag.get("parcelas_seguintes", 0) + 1
+                ids_existentes.add(tx["id"])
+                continue
 
         # Mesma compra já lançada com outro nome (Carteira/Ourocard/PDF, ou a versão
         # PENDENTE desta compra, que muda de id ao ser postada): só confirma.
@@ -429,14 +474,14 @@ def sincronizar_link(api_key, link, diag=None):
             amount=valor,
             entry_date=entry_date,
             kind="parcelado" if total_parc > 1 else "pontual",
-            installments=total_parc,
+            installments=total_parc,  # crédito: valor negativo abate a fatura
             installment_no=parc_no,
             category="A classificar",
             status="em_avaliacao",
             batch_id=batch_id,
             billing_month=billing_month,
             pluggy_tx_id=tx["id"],
-            notes="Importado via Open Finance" + (
+            notes=("Crédito/estorno · " if credito else "") + "Importado via Open Finance" + (
                 " (compra pendente na fatura)" if (tx.get("status") or "").upper() == "PENDING" else ""),
         ))
         ids_existentes.add(tx["id"])

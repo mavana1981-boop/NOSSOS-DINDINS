@@ -1720,13 +1720,15 @@ def _process_batch(card):
                 kind = "parcelado"
             desc = str(t.get("description", "Sem descrição"))[:160]
 
-            # Parcela 2+ de compra parcelada: já foi lançada automaticamente
-            # quando a 1ª parcela entrou — ignorar para não duplicar
-            from app.utils import e_parcela_seguinte_importada as _epsi
-            if _epsi(inst, inst_no):
-                skipped += 1
-                skipped_list.append(f"{desc} ({inst_no}/{inst})")
-                continue
+            # Parcela 2+: ignora só se a série já tem essa parcela (gerada a
+            # partir da 1ª). Compra antiga sem a 1ª no app entra pela atual.
+            if inst > 1 and inst_no > 1:
+                from app.utils import parcela_ja_lancada as _pjl
+                if _pjl(card.id, current_user.id, desc, inst, inst_no, amount,
+                        _afpf_b(current_user.id, d, billing_month, description=desc)):
+                    skipped += 1
+                    skipped_list.append(f"{desc} ({inst_no}/{inst})")
+                    continue
 
             entry = CardEntry(
                 card_id=card.id,
@@ -1740,7 +1742,7 @@ def _process_batch(card):
                 category="A classificar",
                 status="em_avaliacao",
                 batch_id=batch_id,
-                billing_month=_afpf_b(current_user.id, d, billing_month),
+                billing_month=_afpf_b(current_user.id, d, billing_month, description=desc),
             )
             db.session.add(entry)
             if inst > 1:

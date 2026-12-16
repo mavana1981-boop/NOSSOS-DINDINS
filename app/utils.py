@@ -1084,6 +1084,44 @@ def excluir_parcelas_futuras(entry, commit=True):
     return n
 
 
+def parcela_ja_lancada(card_id, user_id, description, installments, installment_no,
+                       amount, billing_month=None):
+    """Lançamento existente (não excluído) da parcela `installment_no` desta série,
+    ou None. Se existir em outro mês de fatura, realinha a série inteira para o
+    mês informado pela fatura/banco (corrige numeração atrasada/adiantada)."""
+    from app.models import CardEntry
+    try:
+        n, k = int(installments or 1), int(installment_no or 1)
+    except (TypeError, ValueError):
+        return None
+    if n <= 1:
+        return None
+    base = norm_desc_parcela(description)
+    alvo = round(float(amount or 0), 2)
+
+    def _mesma_serie(c):
+        return (norm_desc_parcela(c.description) == base
+                or descricoes_parecidas(c.description, description)) and \
+            abs(round(float(c.amount or 0), 2) - alvo) <= 0.05
+
+    serie = [c for c in CardEntry.query.filter(
+        CardEntry.card_id == card_id, CardEntry.user_id == user_id,
+        CardEntry.installments == n, CardEntry.status != "excluido").all()
+        if _mesma_serie(c)]
+    achada = next((c for c in serie if int(c.installment_no or 1) == k), None)
+    if not achada or not billing_month or not achada.billing_month \
+            or achada.billing_month == billing_month:
+        return achada
+    yr_a, mo_a = int(achada.billing_month[:4]), int(achada.billing_month[5:7])
+    yr_b, mo_b = int(billing_month[:4]), int(billing_month[5:7])
+    delta = (yr_b - yr_a) * 12 + (mo_b - mo_a)
+    if 0 < abs(delta) <= 3:
+        for c in serie:
+            if c.billing_month and c.status in ("ativo", "em_avaliacao"):
+                c.billing_month = add_meses_bm(c.billing_month, delta)
+    return achada
+
+
 def e_parcela_seguinte_importada(installments, installment_no):
     """Importação (PDF/Open Finance) de parcela 2+ → deve ser ignorada."""
     try:
@@ -1160,7 +1198,18 @@ def fechamentos_usuario(user_id):
                                      ClosedMonth.fechou_em.isnot(None)).all()}
 
 
-def ajustar_fatura_por_fechamento(user_id, entry_date, billing_month, permitir_recuar=False):
+_RX_ENCARGO_FATURA = _re_parc.compile(
+    r"MULTA|\bMORA\b|ATRASO|JUROS|ENCARGO|ROTATIVO|ANUIDADE|TARIFA")
+
+
+def e_encargo_fatura(description):
+    """Multa, mora, juros, IOF de rotativo etc. lançados pelo banco no dia do
+    fechamento: pertencem à fatura que fechou, não à seguinte."""
+    return bool(_RX_ENCARGO_FATURA.search((description or "").upper()))
+
+
+def ajustar_fatura_por_fechamento(user_id, entry_date, billing_month, permitir_recuar=False,
+                                  description=None):
     """Corrige a fatura de uma compra pela data real de fechamento.
 
     - Avança: se a fatura M já fechou e a compra é do dia do fechamento em
@@ -1176,9 +1225,10 @@ def ajustar_fatura_por_fechamento(user_id, entry_date, billing_month, permitir_r
     if not f:
         return billing_month
     bm = billing_month
+    encargo = e_encargo_fatura(description)
     for _ in range(24):
         d = f.get(bm)
-        if d and entry_date >= d:
+        if d and (entry_date > d or (entry_date == d and not encargo)):
             bm = add_meses_bm(bm, 1)
         else:
             break
@@ -1222,6 +1272,8 @@ def reatribuir_apos_fechamento(user_id, billing_month, fechou_em):
                                     CardEntry.billing_month == billing_month,
                                     CardEntry.entry_date >= fechou_em, vivos).all():
         if _e_parcela_auto(e) or (e.installment_no or 1) > 1:
+            continue
+        if e.entry_date == fechou_em and e_encargo_fatura(e.description):
             continue
         mover_lancamento_de_fatura(e, +1)
         frente += 1
