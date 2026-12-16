@@ -1441,10 +1441,27 @@ def _kn_na_desc(desc):
     return (k, n) if 1 <= k <= n and n >= 2 else None
 
 
+MARCA_NAO_DUP = "[não é duplicata]"
+
+
+def confirmado_nao_duplicata(e):
+    """Lançamento que o usuário confirmou como compra real (botão "Não é
+    duplicata") ou que foi conferido contra a fatura do banco."""
+    n = getattr(e, "notes", None) or ""
+    return MARCA_NAO_DUP in n or "conferência da fatura" in n
+
+
 def duplicata_suspeita(a, b):
     """True se os dois lançamentos (CardEntry ou objetos com os mesmos campos)
     parecem a mesma compra lançada duas vezes."""
     if a.card_id != b.card_id:
+        return False
+    if confirmado_nao_duplicata(a) or confirmado_nao_duplicata(b):
+        return False
+    # Duas transações distintas que o banco informou (ids diferentes) são duas
+    # compras, mesmo com valor e dia iguais (café, IOF, assinatura repetida).
+    ta, tb = getattr(a, "pluggy_tx_id", None), getattr(b, "pluggy_tx_id", None)
+    if ta and tb and ta != tb:
         return False
     va, vb = Decimal(str(a.amount or 0)), Decimal(str(b.amount or 0))
     pa, pb = int(a.installments or 1) > 1, int(b.installments or 1) > 1
@@ -1464,10 +1481,6 @@ def duplicata_suspeita(a, b):
         return False
     if dias == 0:
         return True
-    # Duas transações distintas do banco em dias diferentes: compras repetidas reais
-    # (ex.: o mesmo café em dias seguidos), não duplicata.
-    if getattr(a, "pluggy_tx_id", None) and getattr(b, "pluggy_tx_id", None):
-        return False
     return descricoes_parecidas(a.description, b.description)
 
 

@@ -2164,8 +2164,11 @@ def duplicados():
     parc_grupos_mes  = defaultdict(list)  # mesmo mês — duplicata real
     parc_grupos_cross = defaultdict(list) # meses diferentes — série duplicada
 
+    from app.utils import confirmado_nao_duplicata as _cnd
     for e in entries:
         if not (e.installments and e.installments > 1):
+            continue
+        if _cnd(e):
             continue
         amt = str(round(float(e.amount or 0), 2))
         bm  = e.billing_month or ""
@@ -2241,7 +2244,10 @@ def duplicados():
     _exato = defaultdict(list)
     _balde = defaultdict(list)
     for p in planned:
-        _exato[(p.card_id, (p.description or "").upper().strip(), p.installment_no or 0)].append(p)
+        # Mesma descrição e parcela só é duplicata se for a mesma série (N e valor iguais):
+        # "NOVA 2/5 R$ 1.145" e "nova 2/3 R$ 145" são compras diferentes.
+        _exato[(p.card_id, (p.description or "").upper().strip(), p.installment_no or 0,
+                p.installments or 0, round(float(p.amount or 0), 2))].append(p)
         _balde[(p.card_id, p.billing_month, p.installment_no or 0, p.installments or 0)].append(p)
     for itens in _exato.values():
         for q in itens[1:]:
@@ -2274,6 +2280,23 @@ def duplicados():
                            dup_pontuais=dup_pontuais,
                            dup_planejados=dup_planejados,
                            total_dup=total_dup)
+
+
+@cards_bp.route("/duplicados/nao-e-duplicata", methods=["POST"])
+@login_required
+def marcar_nao_duplicata():
+    """Marca os lançamentos do grupo como compras reais: o alerta não volta."""
+    from app.utils import MARCA_NAO_DUP
+    ids = [int(i) for i in request.form.get("ids", "").split(",") if i.strip().isdigit()]
+    n = 0
+    for e in CardEntry.query.filter(CardEntry.id.in_(ids),
+                                    CardEntry.user_id == current_user.id).all():
+        if MARCA_NAO_DUP not in (e.notes or ""):
+            e.notes = ((e.notes or "") + " " + MARCA_NAO_DUP).strip()[:2000]
+            n += 1
+    db.session.commit()
+    from flask import jsonify as _jn
+    return _jn({"ok": True, "count": n})
 
 
 @cards_bp.route("/duplicados/apagar", methods=["POST"])

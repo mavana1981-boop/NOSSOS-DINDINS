@@ -154,7 +154,10 @@
       <strong>{{ g.label }}</strong>
       <span class="badge" style="margin-left:6px;background:var(--red);color:white;font-size:0.65rem;padding:2px 6px;border-radius:4px;">{{ g.count }}x</span>
     </div>
-    <button type="button" class="btn btn-ghost btn-sm" onclick="ignorarGrupo('{{ gid }}')" style="color:var(--text-dim);font-size:0.75rem;">✕ Ignorar</button>
+    <div style="display:flex;gap:6px;">
+      <button type="button" class="btn btn-ghost btn-sm" onclick="naoEDuplicata('{{ gid }}', '{{ g.entries|map(attribute='id')|join(',') }}', this)" style="border:1px solid var(--green, #4f7a45);color:var(--green, #4f7a45);font-size:0.75rem;" title="São compras diferentes: o alerta não volta">✓ Não é duplicata</button>
+      <button type="button" class="btn btn-ghost btn-sm" onclick="ignorarGrupo('{{ gid }}')" style="color:var(--text-dim);font-size:0.75rem;">✕ Ignorar</button>
+    </div>
   </div>
   <table class="tbl" style="font-size:0.8rem;">
     <thead><tr><th style="width:80px;">Ação</th><th>Descrição</th><th>Parcela</th><th>Cartão</th><th>Data</th><th>Billing</th><th class="text-right">Valor</th></tr></thead>
@@ -188,7 +191,10 @@
       <strong>{{ g.label }}</strong>
       <span class="badge" style="margin-left:6px;background:var(--gold);color:black;font-size:0.65rem;padding:2px 6px;border-radius:4px;">{{ g.count }}x</span>
     </div>
-    <button type="button" class="btn btn-ghost btn-sm" onclick="ignorarGrupo('{{ gid }}')" style="color:var(--text-dim);font-size:0.75rem;">✕ Ignorar</button>
+    <div style="display:flex;gap:6px;">
+      <button type="button" class="btn btn-ghost btn-sm" onclick="naoEDuplicata('{{ gid }}', '{{ g.entries|map(attribute='id')|join(',') }}', this)" style="border:1px solid var(--green, #4f7a45);color:var(--green, #4f7a45);font-size:0.75rem;" title="São compras diferentes: o alerta não volta">✓ Não é duplicata</button>
+      <button type="button" class="btn btn-ghost btn-sm" onclick="ignorarGrupo('{{ gid }}')" style="color:var(--text-dim);font-size:0.75rem;">✕ Ignorar</button>
+    </div>
   </div>
   <table class="tbl" style="font-size:0.8rem;">
     <thead><tr><th style="width:80px;">Ação</th><th>Descrição</th><th>Cartão</th><th>Data</th><th>Billing</th><th class="text-right">Valor</th></tr></thead>
@@ -219,6 +225,16 @@ function ignorarGrupo(gid) {
   document.getElementById('grupo-' + gid).style.display = 'none';
   if (!_ignorados.includes(gid)) { _ignorados.push(gid); }
   localStorage.setItem('dup_ignorados', JSON.stringify(_ignorados));
+}
+
+// Marca o grupo como compras reais (grava no lançamento; o alerta não volta)
+function naoEDuplicata(gid, ids, btn) {
+  btn.disabled = true; btn.textContent = '...';
+  var fd = new FormData(); fd.append('ids', ids);
+  fetch('/cartoes/duplicados/nao-e-duplicata', {method:'POST', body:fd, credentials:'same-origin'})
+    .then(r => r.json()).then(() => {
+      document.getElementById('grupo-' + gid).style.display = 'none';
+    }).catch(() => { btn.disabled = false; btn.textContent = '✓ Não é duplicata'; });
 }
 
 function mostrarTodos() {
