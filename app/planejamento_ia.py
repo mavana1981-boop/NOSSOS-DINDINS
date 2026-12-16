@@ -30,7 +30,7 @@ MODULOS = {
     "dividas":    {"titulo": "Motor de Eliminação de Dívidas", "icone": "⛓️",
                    "resumo": "Bola de Neve × Avalanche × Híbrida com juros, datas de quitação e plano mês a mês."},
     "vazamentos": {"titulo": "Detector de Vazamentos", "icone": "🔎",
-                   "resumo": "Assinaturas esquecidas, delivery, tarifas e pequenos gastos recorrentes nos seus cartões."},
+                   "resumo": "O que estourou o planejado no período e o que causou cada estouro: tipos de gasto, compras pontuais, pequenos gastos repetidos."},
     "orcamento":  {"titulo": "Orçamento Sem Vergonha", "icone": "🧭",
                    "resumo": "50/30/20 adaptado à vida real, revisão semanal e roteiros para recusar planos caros."},
 }
@@ -458,7 +458,11 @@ def diagnostico_vazamentos(user_id, completo=False, periodo=None):
         "pequenas_compras_ate_30": {"qtd": pequenos["qtd"], "total": round(pequenos["total"], 2)},
         "maiores_comerciantes": top_comerciantes,
     }
+    est = analise_estouros(user_id, periodo, entradas=entradas, completo=completo)
+    resultado["estouros"] = {k: v for k, v in est.items() if k != "lancamentos"}
     if not completo:
+        for x in resultado["estouros"]["estourados"]:
+            x.pop("expense_id", None)
         for lst in (resultado["assinaturas_provaveis"], resultado["maiores_comerciantes"]):
             for x in lst:
                 x.pop("chave", None)
@@ -468,7 +472,176 @@ def diagnostico_vazamentos(user_id, completo=False, periodo=None):
     for lst in lanc.values():
         lst.sort(key=lambda x: (x["data"], x["id"]), reverse=True)
     resultado["lancamentos"] = dict(lanc)
+    resultado["lancamentos"].update(est.get("lancamentos", {}))
     return resultado
+
+
+
+# ═════════════════════════════════════════════════════════════════════
+#  Estouros: o que passou do planejado e o que causou
+# ═════════════════════════════════════════════════════════════════════
+# Tipos de gasto para explicar um estouro (ordem importa: o primeiro que casar vence)
+TIPOS_GASTO = [
+    ("Compras online", ["mercadolivre", "mercado livre", "shopee", "amazon", "aliexpress", "shein",
+                        "magalu", "magazine luiza", "temu", "amcomercio"]),
+    ("Supermercado, açougue e bebidas", ["supermerc", "atacad", "assai", "carrefour", "pao de acucar",
+                                         "emporio", "hortifruti", "sacolao", "varejao", "acougue",
+                                         "adega", "distribuidora de bebid", "bellavia", "dona jardim",
+                                         "big box", "dia a dia", "mercado "]),
+    ("Delivery", KW_DELIVERY),
+    ("Viagem e transporte", ["smiles", "latam", "gol ", "azul ", "hotel", "hoteis", "airbnb",
+                             "booking", "decolar", "uber", "99app", "99 pop", "yellot", "locadora",
+                             "unidas", "localiza", "movida", "pedagio", "taxi", "txaembarq"]),
+    ("Estacionamento", ["estacion", "parking", "estapar", "epar ", "ancar", "zona azul"]),
+    ("Posto e conveniência", ["posto", "br mania", "shell", "ipiranga", "petrobras", "conveniencia",
+                              "am pm", "ampm"]),
+    ("Farmácia", ["drogaria", "drogasil", "raia", "farma", "pague menos", "panvel", "pacheco"]),
+    ("Crianças: brinquedos, festas e recreação", ["ri happy", "brinq", "infantil", "festa", "kids",
+                                                  "toy", "cirandinha", "pb kids", "jubi", "game station",
+                                                  "eventos"]),
+    ("Lazer: cinema, shows e passeios", ["cinema", "cinemark", "ingresso", "sympla", "eventim",
+                                         "teatro", "parque", "museu", "artesanato"]),
+    ("Restaurantes e bares", ["restaur", "bar ", "boteco", "botequim", "choperia", "pizzaria",
+                              "churrascaria", "outback", "sushi", "burger", "grill", "cantina",
+                              "bistro", "pier", "royal tulip", "caseratto", "fausto"]),
+    ("Padaria, lanches, doces e café", ["padaria", "pao de", "cafe", "cacau show", "sorvet", "doce",
+                                        "guloseim", "kopenhagen", "bacio", "krispy", "marmitaria",
+                                        "lanche", "hot dog", "the hot", "chiquinho", "frutos de goias"]),
+    ("Pet", ["petz", "cobasi", "pet "]),
+    ("Lojas: roupa, calçado e esporte", ["riachuelo", "renner", "c&a", "cea ", "centauro",
+                                         "decathlon", "netshoes", "zara", "moda", "calcad",
+                                         "americanas", "oacsac"]),
+    ("Beleza e cuidados", ["salao", "barbear", "cabelei", "estetica", "manicure"]),
+    ("Eletrônicos e acessórios", ["eletron", "samsung", "kabum", "fast shop", "techmarket",
+                                  "tech market", "3dforall"]),
+    ("Tarifas, juros e IOF", KW_TARIFAS),
+    ("Assinaturas e serviços digitais", KW_ASSINATURA),
+]
+
+
+def tipo_gasto(e):
+    """Rótulo que explica um lançamento dentro de um estouro."""
+    if (e.installments or 1) > 1:
+        return "Parcelas de compras parceladas"
+    sub = getattr(e, "subcategoria", None)
+    if sub is not None and getattr(sub, "nome", None):
+        return f"Subcategoria: {sub.nome}"
+    dn = " " + _norm(e.description) + " "
+    for rotulo, kws in TIPOS_GASTO:
+        if _tem(dn, kws):
+            return rotulo
+    return "Outros"
+
+
+def _meses_do_periodo(periodo, entradas):
+    if periodo["modo"] == "fatura":
+        return _meses_entre(periodo["de"], periodo["ate"])
+    return sorted({e.billing_month for e in entradas if e.billing_month})
+
+
+def analise_estouros(user_id, periodo, entradas=None, completo=False):
+    """Gastos planejados que passaram do limite no período e o que causou cada estouro.
+    Tudo calculado aqui; a IA só escreve o resumo."""
+    from app.models import CardEntry, Expense
+    if entradas is None:
+        entradas, _ = _lancamentos_periodo(user_id, periodo)
+    meses = _meses_do_periodo(periodo, entradas)
+    if not meses:
+        return {"meses": [], "estourados": [], "dentro": [], "lancamentos": {}}
+
+    # Mesma janela anterior (mesmo nº de faturas) para comparar com o "normal"
+    n = len(meses)
+    anteriores = [_add_mes(meses[0], -k) for k in range(3, 0, -1)]
+    ant_ents = CardEntry.query.filter(
+        CardEntry.user_id == user_id, CardEntry.status == "ativo",
+        CardEntry.billing_month.in_(anteriores)).all()
+
+    por_gasto = defaultdict(list)
+    for e in entradas:
+        if e.expense_id and e.billing_month in meses:
+            por_gasto[e.expense_id].append(e)
+    ant_por_gasto = defaultdict(list)
+    for e in ant_ents:
+        if e.expense_id:
+            ant_por_gasto[e.expense_id].append(e)
+
+    estourados, dentro, lanc = [], [], {}
+    for exp in Expense.query.filter(Expense.payer_id == user_id, Expense.kind == "recorrente").all():
+        ents = por_gasto.get(exp.id, [])
+        if not ents:
+            continue
+        ativos = [m for m in meses if exp.is_active_on(int(m[:4]), int(m[5:7]))] or meses
+        planejado = round(_f(exp.amount) * len(ativos), 2)
+        gasto = round(sum(_f(e.amount) for e in ents), 2)
+        if planejado <= 0 or gasto <= planejado:
+            dentro.append({"gasto_planejado": exp.description, "planejado": planejado, "gasto": gasto})
+            continue
+
+        tipos = defaultdict(lambda: {"total": 0.0, "qtd": 0})
+        for e in ents:
+            t = tipos[tipo_gasto(e)]
+            t["total"] += _f(e.amount); t["qtd"] += 1
+            if completo:
+                lanc.setdefault(f"est:{exp.id}:{tipo_gasto(e)}", []).append(e)
+        meses_ant = len({x.billing_month for x in ant_por_gasto.get(exp.id, [])}) or 0
+        ant_tipos = defaultdict(float)
+        for e in ant_por_gasto.get(exp.id, []):
+            ant_tipos[tipo_gasto(e)] += _f(e.amount)
+        causas = []
+        for rot, t in sorted(tipos.items(), key=lambda kv: -kv[1]["total"]):
+            media_ant = round(ant_tipos.get(rot, 0.0) / meses_ant * n, 2) if meses_ant else None
+            causas.append({"tipo": rot, "total": round(t["total"], 2), "compras": t["qtd"],
+                           "pct_do_gasto": round(t["total"] / gasto * 100, 1),
+                           "mesmo_periodo_na_media_anterior": media_ant,
+                           "variacao_vs_media": (round(t["total"] - media_ant, 2)
+                                                 if media_ant is not None else None)})
+
+        com = defaultdict(lambda: {"total": 0.0, "qtd": 0, "descricao": ""})
+        for e in ents:
+            c = com[_chave_comerciante(e.description)]
+            c["total"] += _f(e.amount); c["qtd"] += 1; c["descricao"] = c["descricao"] or e.description
+        recorrentes = sorted(({"comerciante": c["descricao"], "compras": c["qtd"],
+                               "total": round(c["total"], 2)}
+                              for c in com.values() if c["qtd"] >= 3), key=lambda x: -x["total"])
+        pequenas = [e for e in ents if 0 < _f(e.amount) < 30 and (e.installments or 1) <= 1]
+        maiores = sorted(ents, key=lambda e: -_f(e.amount))[:6]
+        media_ant_total = (round(sum(_f(x.amount) for x in ant_por_gasto.get(exp.id, []))
+                                 / meses_ant * n, 2) if meses_ant else None)
+        estourados.append({
+            "gasto_planejado": exp.description, "expense_id": exp.id,
+            "planejado": planejado, "gasto": gasto, "estouro": round(gasto - planejado, 2),
+            "pct_do_planejado": round(gasto / planejado * 100, 1), "lancamentos": len(ents),
+            "media_das_3_faturas_anteriores": media_ant_total,
+            "causas_por_tipo": causas,
+            "comerciantes_repetidos_3x_ou_mais": recorrentes[:10],
+            "pequenas_compras_abaixo_de_30": {"qtd": len(pequenas),
+                                              "total": round(sum(_f(e.amount) for e in pequenas), 2)},
+            "maiores_compras": [{"descricao": e.description, "valor": _f(e.amount),
+                                 "data": e.entry_date.strftime("%d/%m"),
+                                 "cartao": e.card.name if e.card else ""} for e in maiores],
+        })
+    estourados.sort(key=lambda x: -x["estouro"])
+    dentro.sort(key=lambda x: -x["gasto"])
+    out = {"meses": [_mes_br(m) for m in meses], "estourados": estourados, "dentro": dentro,
+           "estouro_total": round(sum(x["estouro"] for x in estourados), 2)}
+    if completo:
+        out["lancamentos"] = {k: [{"id": e.id, "card_id": e.card_id, "descricao": e.description,
+                                   "valor": _f(e.amount), "data": e.entry_date.isoformat(),
+                                   "fatura": e.billing_month,
+                                   "cartao": e.card.name if e.card else "",
+                                   "categoria": e.category or "Outros",
+                                   "parcela": (f"{e.installment_no}/{e.installments}"
+                                               if (e.installments or 1) > 1 else "")}
+                                  for e in sorted(v, key=lambda x: -_f(x.amount))]
+                              for k, v in lanc.items()}
+    return out
+
+
+def periodo_estouros_padrao(user_id):
+    """Para o Detector de Vazamentos: a fatura aberta (a que ainda dá para corrigir)."""
+    from app.utils import get_open_billing_month
+    atual = get_open_billing_month(user_id, date.today().strftime("%Y-%m"))
+    return {"modo": "fatura", "de": atual, "ate": atual}
 
 
 def dados_patrimonio(user_id):
@@ -888,25 +1061,40 @@ def montar_entrada(user_id, modulo, periodo=None):
             "Rendas), diga exatamente o que lançar no app para o plano ficar preciso."
         )
     elif modulo == "vazamentos":
+        periodo = periodo or periodo_estouros_padrao(user_id)
         diag = diagnostico_vazamentos(user_id, periodo=periodo)
-        dados = {"perfil": perfil, "renda_e_gastos": rg,
-                 "periodo_analisado": diag["periodo_descricao"], "diagnostico_cartoes": diag}
+        dados = {"perfil": perfil, "periodo_analisado": diag["periodo_descricao"],
+                 "fatura_aberta_parcial": diag["fatura_aberta_parcial"],
+                 "estouros": diag["estouros"],
+                 "apoio": {k: diag[k] for k in ("pequenas_compras_ate_30", "assinaturas_provaveis",
+                                                "delivery", "tarifas_juros_seguros")}}
         tarefa = (
-            "Atue como auditor de gastos pessoais. Quero achar vazamentos ocultos no orçamento mensal. "
-            "Os dados vêm das faturas reais dos meus cartões (categorias, assinaturas prováveis, delivery, "
-            "tarifas, pequenos gastos) e dos gastos planejados do mês.\n\n"
-            "Procure vazamentos em: assinaturas esquecidas, delivery, compras por impulso, contas com "
-            "cobrança excessiva, tarifas bancárias/anuidades/IOF/juros, seguros, energia/água/telecom, "
-            "transporte, entretenimento e pequenos gastos recorrentes.\n\n"
-            "1. **Tabela de vazamentos**: Vazamento (cite os lançamentos reais) | Gasto mensal atual | "
-            "Economia potencial/mês | Dificuldade para eliminar | Impacto na qualidade de vida | Prioridade.\n"
-            "2. Total de economia potencial por mês e por ano.\n"
-            "3. O que NÃO cortar (gastos que parecem altos mas têm bom retorno para a família).\n"
-            "4. **Plano de 30 dias** (Semana 1 a 4, com ações diárias/semanais curtas) que reduza gastos "
-            "sem transformar a vida numa prisão financeira.\n"
-            "Ignore parcelas de compras antigas como 'vazamento' — elas já estão contratadas.\n"
-            "Analise só o período escolhido (campo periodo_analisado) e diga qual foi no início da resposta; "
-            "os totais de delivery, tarifas etc. são do período inteiro e as médias são mensais."
+            "Atue como analista dos meus gastos de cartão. Quero entender O QUE ESTOUROU o planejado no "
+            "período e O QUE CAUSOU cada estouro, de forma direta, como um bom resumo de conversa.\n\n"
+            "Os DADOS trazem, para cada gasto planejado que passou do limite (estouros.estourados): "
+            "planejado, gasto, estouro, as causas por tipo de gasto (com total, nº de compras e comparação "
+            "com a média das 3 faturas anteriores), comerciantes que se repetiram, pequenas compras abaixo "
+            "de R$ 30 e as maiores compras. Use esses números; não recalcule.\n\n"
+            "Estrutura da resposta:\n"
+            "## Resumo\n"
+            "Uma frase com o período, quanto passou do planejado no total e quais gastos estouraram "
+            "(se a fatura ainda está aberta, diga que os números são parciais).\n"
+            "## Um bloco ### por gasto estourado, do maior estouro para o menor\n"
+            "- Primeira linha: gasto, planejado, % do planejado e estouro em R$.\n"
+            "- **O que causou**: 3 a 6 itens em lista, cada um com o tipo de gasto, o valor e os "
+            "lançamentos que mais pesaram (cite nomes e valores reais). Agrupe o que é da mesma natureza.\n"
+            "- Separe o que foi **pontual** (viagem, presente, compra grande, evento) do que é "
+            "**hábito** (muitas compras pequenas, o mesmo comerciante várias vezes). Quando a comparação "
+            "com a média anterior existir, diga o que subiu acima do normal.\n"
+            "- Diga quanto do gasto veio de compras abaixo de R$ 30 se isso for relevante.\n"
+            "## O que fazer na próxima fatura\n"
+            "3 a 5 ações curtas e concretas, ligadas às causas acima (ex.: limite semanal para um tipo de "
+            "gasto, concentrar compras pequenas). Nada de plano longo.\n\n"
+            "Regras: a categoria escolhida pelo usuário é intencional — NÃO sugira reclassificar "
+            "lançamentos (ex.: compras de supermercado em Cartão Avulso costumam ser churrasco e bebidas, "
+            "separadas do Mercado do dia a dia de propósito). Parcelas de compras antigas já estão "
+            "contratadas: mencione o peso delas, mas não as trate como hábito. Se nenhum gasto estourou, "
+            "diga isso e mostre os que estão mais perto do limite (estouros.dentro)."
         )
     elif modulo == "orcamento":
         renda = rg["renda_mensal"]

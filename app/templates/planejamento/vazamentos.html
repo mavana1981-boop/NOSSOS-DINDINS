@@ -5,7 +5,7 @@
 
 <div class="page-header">
   <div class="page-title-wrap">
-    <h1>🔎 O que o app achou nos cartões</h1>
+    <h1>🔎 O que estourou e por quê</h1>
     <p>Período: <strong>{{ d.periodo_descricao }}</strong>{% if d.fatura_aberta_parcial %} ({{ d.fatura_aberta_parcial }} ainda aberta){% endif %}. {{ d.total_lancamentos }} lançamentos · médias mensais sobre {{ d.base_das_medias }}.</p>
   </div>
   <div class="flex flex-gap">
@@ -49,6 +49,42 @@ class="clicavel" data-grupo="{{ grupo }}" data-titulo="{{ titulo }}" role="butto
 {% set L = d.lancamentos %}
 
 <p class="text-faint text-small">Toque em qualquer card ou linha para ver os lançamentos.</p>
+
+{% set E = d.estouros %}
+<div class="card mb-3" style="border-left:4px solid var(--red, #c0504d);">
+  <h3 style="margin-top:0;">
+    {% if E.estourados %}Passou do planejado: {{ E.estouro_total|brl }}{% else %}Nenhum gasto planejado estourou{% endif %}
+    <span class="text-faint text-small" style="font-weight:400;"> · {{ E.meses|join(', ') }}</span>
+  </h3>
+  {% for g in E.estourados %}
+  <div class="estouro-bloco">
+    <div class="flex-between" style="gap:8px;flex-wrap:wrap;">
+      <strong>{{ g.gasto_planejado }}</strong>
+      <span class="text-small">{{ g.gasto|brl }} de {{ g.planejado|brl }}
+        (<span style="color:var(--red, #c0504d);">{{ g.pct_do_planejado|round|int }}% · +{{ g.estouro|brl }}</span>)
+        {% if g.media_das_3_faturas_anteriores is not none %}<span class="text-faint"> · média anterior {{ g.media_das_3_faturas_anteriores|brl }}</span>{% endif %}</span>
+    </div>
+    <div class="table-wrap"><table class="tbl" style="font-size:0.85rem;">
+      <thead><tr><th>O que causou</th><th class="num">Total</th><th class="num">Compras</th><th class="num">% do gasto</th><th class="num">vs. média anterior</th></tr></thead>
+      <tbody>{% for c in g.causas_por_tipo %}
+        <tr {{ abre('est:' ~ g.expense_id ~ ':' ~ c.tipo, g.gasto_planejado ~ ' · ' ~ c.tipo) }}>
+          <td>{{ c.tipo }} <span class="text-faint">›</span></td><td class="num">{{ c.total|brl }}</td>
+          <td class="num">{{ c.compras }}</td><td class="num">{{ c.pct_do_gasto }}%</td>
+          <td class="num">{% if c.variacao_vs_media is none %}—{% elif c.variacao_vs_media > 0 %}<span style="color:var(--red, #c0504d);">+{{ c.variacao_vs_media|brl }}</span>{% else %}{{ c.variacao_vs_media|brl }}{% endif %}</td>
+        </tr>{% endfor %}</tbody>
+    </table></div>
+    <div class="text-small text-dim" style="margin-top:6px;">
+      {% if g.pequenas_compras_abaixo_de_30.qtd %}{{ g.pequenas_compras_abaixo_de_30.qtd }} compras abaixo de R$ 30 somam {{ g.pequenas_compras_abaixo_de_30.total|brl }}.{% endif %}
+      {% if g.comerciantes_repetidos_3x_ou_mais %} Repetidos: {% for r in g.comerciantes_repetidos_3x_ou_mais[:5] %}{{ r.comerciante }} ({{ r.compras }}×, {{ r.total|brl }}){{ ', ' if not loop.last }}{% endfor %}.{% endif %}
+    </div>
+  </div>
+  {% endfor %}
+  {% if E.dentro %}
+  <div class="text-small text-dim" style="margin-top:10px;">Dentro do planejado:
+    {% for g in E.dentro[:8] %}{{ g.gasto_planejado }} {{ g.gasto|brl }}/{{ g.planejado|brl }}{{ ' · ' if not loop.last }}{% endfor %}
+  </div>
+  {% endif %}
+</div>
 
 <div class="grid grid-4 mb-3">
   <div class="stat" {{ abre('todos_fechados', 'Lançamentos que entram na média (' ~ d.base_das_medias ~ ')') }}>
@@ -120,6 +156,8 @@ class="clicavel" data-grupo="{{ grupo }}" data-titulo="{{ titulo }}" role="butto
   .periodo-modo { display:inline-flex; gap:4px; align-items:center; cursor:pointer; }
   .periodo-atalhos { display:flex; flex-wrap:wrap; gap:6px; margin-top:10px; }
   .periodo-atalhos .ativo { border:1px solid var(--accent); color:var(--accent); }
+  .estouro-bloco { padding:12px 0; border-top:1px solid var(--border); }
+  .estouro-bloco:first-of-type { border-top:none; }
   .clicavel { cursor:pointer; transition:background .15s, border-color .15s; }
   .stat.clicavel:hover { border-color:var(--accent); }
   tr.clicavel:hover td { background:var(--bg-card-hover); }

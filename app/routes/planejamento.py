@@ -235,7 +235,8 @@ def previa_vazamentos():
     """Mostra o que o app achou nos cartões antes de mandar para a IA."""
     from datetime import date as _date
     from app.utils import get_open_billing_month
-    periodo = pia.ler_periodo(current_user.id, request.args)
+    periodo = (pia.ler_periodo(current_user.id, request.args) if request.args.get("de")
+               else pia.periodo_estouros_padrao(current_user.id))
     diag = pia.diagnostico_vazamentos(current_user.id, completo=True, periodo=periodo)
     ultima = PlanejamentoAnalise.query.filter_by(user_id=current_user.id, modulo="vazamentos")\
         .order_by(PlanejamentoAnalise.id.desc()).first()
