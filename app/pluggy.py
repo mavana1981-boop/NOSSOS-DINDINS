@@ -356,6 +356,13 @@ def sincronizar_link(api_key, link, diag=None):
     card = link.card
     if not card:
         return None, 0
+    from app import cartao_adicional as _cad
+    if _cad.final_ignorado(link.number_last4):
+        # A conta inteira é do cartão adicional: nada entra nos gastos
+        diag.update(desde=link.sync_from or date.today(), recebidas=0, importadas=0,
+                    ja_importadas=0, pendentes=0, pagamentos=0, ja_lancadas=0,
+                    cartao_adicional_conta=True)
+        return None, 0
 
     ate = date.today()
     desde = link.sync_from or (ate - timedelta(days=30))
@@ -390,6 +397,16 @@ def sincronizar_link(api_key, link, diag=None):
     qtde = 0
     _carteira_casados = []
     for tx in txs:
+        if _cad.tx_pluggy_ignorada(tx):
+            # Cartão adicional (ex.: final 2880): fora dos gastos. Se já tinha
+            # entrado antes desta regra, o lançamento é excluído.
+            diag["cartao_adicional"] = diag.get("cartao_adicional", 0) + 1
+            if tx["id"] in ids_existentes:
+                for _e in CardEntry.query.filter(CardEntry.card_id == card.id,
+                                                 CardEntry.pluggy_tx_id == tx["id"]).all():
+                    if _cad.excluir_lancamento(_e, _cad.final_da_tx_pluggy(tx)):
+                        diag["cartao_adicional_excluidos"] = diag.get("cartao_adicional_excluidos", 0) + 1
+            continue
         if tx["id"] in ids_existentes:
             diag["ja_importadas"] += 1
             continue
@@ -545,6 +562,15 @@ def sincronizar_usuario(user_id, relatorio=None):
 
     api_key = get_api_key()
     resultados = []
+    try:
+        from app.cartao_adicional import limpar_lancamentos_carteira
+        _n_cad = limpar_lancamentos_carteira(user_id)
+        if _n_cad:
+            relatorio.append({"tipo": "info", "texto":
+                f"{_n_cad} lançamento(s) do cartão adicional (Carteira/Ourocard) excluído(s) dos gastos."})
+    except Exception as ex:
+        db.session.rollback()
+        print(f"[pluggy] limpeza do cartão adicional falhou: {ex}")
     for item in PluggyItem.query.filter_by(user_id=user_id).all():
         try:
             info = get_item(api_key, item.item_id)
@@ -567,7 +593,13 @@ def sincronizar_usuario(user_id, relatorio=None):
                         f"{diag['ja_lancadas']} já lançada(s) à mão/PDF, das importadas {diag['pendentes']} ainda pendente(s) no banco, "
                         f"{diag['pagamentos']} pagamento(s)/estorno(s)"
                         + (f", {diag['confirmadas_carteira']} lançada(s) pela Carteira do Google e agora confirmada(s)"
-                           if diag.get('confirmadas_carteira') else "") + ".")})
+                           if diag.get('confirmadas_carteira') else "")
+                        + (f", {diag['cartao_adicional']} do cartão adicional ignorada(s)"
+                           if diag.get('cartao_adicional') else "")
+                        + (f" ({diag['cartao_adicional_excluidos']} já lançada(s) foram excluída(s))"
+                           if diag.get('cartao_adicional_excluidos') else "")
+                        + (" — conta do cartão adicional, não sincronizada"
+                           if diag.get('cartao_adicional_conta') else "") + ".")})
                 if qtde:
                     resultados.append({"card": link.card, "batch_id": batch_id, "qtde": qtde})
                     mensagem = "Chegaram pelo Open Finance. Revise e aprove os lançamentos."

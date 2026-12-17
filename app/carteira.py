@@ -482,6 +482,15 @@ def receber(user_id, titulo, texto, app_origem=None, fonte="carteira"):
             _avisar_sem_lancamento(reg, eh_ouro)
         return reg
 
+    from app.cartao_adicional import final_ignorado as _fi_cad
+    if _fi_cad(info["final"]):
+        reg.resultado = "ignorada"
+        reg.detalhe = ((("💳 Ourocard · " if eh_ouro else "")
+                        + f"cartão adicional final {info['final']} — fora dos gastos do mês")[:300])
+        db.session.add(reg)
+        db.session.commit()
+        return reg
+
     if eh_ouro:
         card = ourocard.resolver_cartao(user_id, cfg, info["final"], info.get("bandeira"))
     else:

@@ -1241,6 +1241,8 @@ def _process_batch(card):
         "7. Extraia compras de TODOS os cartões do extrato (0410, 6458, 8231, 3221)\n"
         "8. O formato das linhas é: DD/MM DESCRICAO CIDADE VALOR D"
     )
+    from app import cartao_adicional as _cad_pdf
+    PROMPT += _cad_pdf.instrucao_ia()
 
     file_data = []
     for fi in files:
@@ -1312,7 +1314,7 @@ def _process_batch(card):
             "5. PARCELADOS: quando houver XX DE YY ou XX/YY:\n"
             '   kind=\"parcelado\", installment_no=XX, installments=YY\n'
             "6. Extraia de TODOS os cartões do extrato"
-        )
+        ) + _cad_pdf.instrucao_ia()
 
         content = [{"type": "text", "text": CLAUDE_PROMPT}]
         for fd in file_data:
@@ -1402,7 +1404,7 @@ def _process_batch(card):
             '"kind":"parcelado","installment_no":3,"installments":10}\n'
             "6. Extraia compras de TODOS os cartões (0410, 6458, 8231, 3221 etc.)\n"
             "7. Retorne TODOS os lançamentos sem omitir nenhum"
-        )
+        ) + _cad_pdf.instrucao_ia()
 
         parts = [
             {"text": prompt_parcelado},
@@ -1703,7 +1705,11 @@ def _process_batch(card):
     )
 
     skipped_list = []
+    _ignoradas_cad = 0
     for t in transactions:
+        if isinstance(t, dict) and _cad_pdf.final_ignorado(t.get("card_final")):
+            _ignoradas_cad += 1
+            continue
         try:
             d_str = t.get("date", "")
             try:
@@ -1756,6 +1762,9 @@ def _process_batch(card):
     finalizar_lote(card.id, batch_id, current_user.id)
 
     flash(f"{count} lançamento(s) importado(s) para avaliação.", "success")
+    if _ignoradas_cad:
+        flash(f"{_ignoradas_cad} compra(s) do cartão adicional ignorada(s) — "
+              "não entram nos gastos do mês.", "info")
     if skipped:
         flash(f"{skipped} parcela(s) 2ª em diante ignorada(s) — já lançadas "
               f"automaticamente a partir da 1ª parcela.", "info")
