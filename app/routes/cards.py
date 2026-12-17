@@ -777,8 +777,10 @@ def detail_card(card_id):
         # Usuário navegou para este mês — mostrar mesmo se fechado
         mes_filter_d = _mes_param_d
     else:
-        # Sem parâmetro: ir para o primeiro mês aberto
-        mes_filter_d = _gobm_det(current_user.id, _dt_d.today().strftime("%Y-%m"))
+        # Sem parâmetro: ir para o primeiro mês aberto — pulando também os meses
+        # já fechados só neste cartão (botão "Fechar mês" do cartão)
+        mes_filter_d = _primeiro_mes_aberto_cartao(
+            card_id, _gobm_det(current_user.id, _dt_d.today().strftime("%Y-%m")))
     entries = CardEntry.query.filter(
         CardEntry.card_id == card_id,
         CardEntry.status == "ativo",
@@ -2067,6 +2069,21 @@ def apagar_planejados_duplicados():
     return _jp({"ok": True, "count": count})
 
 
+def _primeiro_mes_aberto_cartao(card_id, mes):
+    """Avança `mes` enquanto ele estiver fechado (geral ou só neste cartão)."""
+    from app.models import CardMonthHistory, ClosedMonth
+    fechados = {h.billing_month for h in CardMonthHistory.query.filter_by(
+        user_id=current_user.id, card_id=card_id).all()}
+    fechados |= {c.billing_month for c in ClosedMonth.query.filter_by(
+        user_id=current_user.id).all()}
+    from app.utils import add_meses_bm
+    for _ in range(24):
+        if mes not in fechados:
+            break
+        mes = add_meses_bm(mes, 1)
+    return mes
+
+
 @cards_bp.route("/<int:card_id>/fechar-mes", methods=["POST"])
 @login_required
 def fechar_mes(card_id):
@@ -2086,7 +2103,7 @@ def fechar_mes(card_id):
     ).first()
     if existente:
         flash(f"Mês {mes} já foi fechado.", "warning")
-        return redirect(url_for("cards.detail_card", card_id=card_id, mes=mes))
+        return redirect(url_for("cards.detail_card", card_id=card_id))
 
     # Busca entries do mês
     entries = CardEntry.query.filter(
@@ -2127,8 +2144,9 @@ def fechar_mes(card_id):
         flash("Não foi possível fechar o mês agora (erro ao salvar o histórico). Tente de novo em instantes.", "danger")
         return redirect(url_for("cards.detail_card", card_id=card_id, mes=mes))
 
-    flash(f"Mês {mes} fechado com {count} lançamentos — total {total:,.2f}.", "success")
-    return redirect(url_for("cards.detail_card", card_id=card_id, mes=mes))
+    flash(f"Mês {mes} fechado com {count} lançamentos — total {total:,.2f}. "
+          "Abrindo o mês seguinte.", "success")
+    return redirect(url_for("cards.detail_card", card_id=card_id))
 
 
 @cards_bp.route("/<int:card_id>/historico/<string:mes>")

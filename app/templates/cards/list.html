@@ -70,7 +70,8 @@
 {% if cards %}
 <div class="grid grid-2 mb-3">
   {% for card in cards %}
-  <a href="{{ url_for('cards.detail_card', card_id=card.id, mes=mes_filter) }}"
+  {# Sem mês escolhido na lista: o cartão abre no 1º mês ainda aberto dele #}
+  <a href="{{ url_for('cards.detail_card', card_id=card.id, mes=mes_filter) if request.args.get('mes') else url_for('cards.detail_card', card_id=card.id) }}"
      style="text-decoration:none;color:inherit;display:block;{% if card_data[card.id].pendentes %}border:2px solid var(--red);box-shadow:0 0 0 1px var(--red);{% endif %}" class="card"
      {% if card_data[card.id].pendentes %}title="{{ card_data[card.id].pendentes }} lançamento(s) pendente(s) de classificação"{% endif %}>
     <div style="background:{{ card.color }};border-radius:var(--radius);padding:18px 20px;margin:-24px -24px 20px -24px;position:relative;overflow:hidden;">
