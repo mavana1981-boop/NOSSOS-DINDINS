@@ -124,6 +124,29 @@
               <span class="metas-soma" style="font-size:12px;color:var(--text-dim);"></span>
             </div>
           </form>
+          {% if g.subs_det %}
+          <div class="subs-box" style="margin:10px 0 8px;">
+            <div style="font-size:12px;color:var(--text-faint);margin-bottom:6px;">
+              <strong style="color:var(--text);font-size:13px;">🗂️ Por subcategoria</strong> · toque numa subcategoria para ver só os lançamentos dela
+            </div>
+            <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(170px,1fr));gap:8px;">
+              {% for s in g.subs_det %}
+              {% set _estourou = s.orcado is not none and s.gasto > s.orcado + 0.004 %}
+              <button type="button" class="sub-filtro" data-sub="{{ s.id }}" data-nome="{{ s.nome }}"
+                      style="text-align:left;padding:8px 10px;border:1px solid var(--border);border-radius:10px;background:var(--bg-card);color:var(--text);cursor:pointer;font:inherit;">
+                <div style="font-size:12px;color:var(--text-dim);">↳ {{ s.nome }} <span style="color:var(--text-faint);">({{ s.n }})</span></div>
+                <div class="mono" style="font-size:14px;font-weight:700;margin-top:2px;color:{{ '#c4654a' if _estourou else 'var(--text)' }};">{{ s.gasto|brl }}</div>
+                {% if s.orcado is not none %}
+                <div style="font-size:11px;color:var(--text-faint);margin-top:1px;">
+                  de {{ s.orcado|brl }} ·
+                  <span style="color:{{ '#c4654a' if _estourou else '#7ea66b' }};">{{ 'saldo ' ~ (s.saldo|brl) if not _estourou else (s.saldo|abs|brl) ~ ' acima' }}</span>
+                </div>
+                {% endif %}
+              </button>
+              {% endfor %}
+            </div>
+          </div>
+          {% endif %}
           {% if g.lancamentos %}
           <table style="width:100%;border-collapse:collapse;font-size:12.5px;">
             <thead>
@@ -141,7 +164,8 @@
                   data-data="{{ l.data.toordinal() if l.data else 0 }}"
                   data-desc="{{ l.desc or '' }}"
                   data-cartao="{{ l.cartao or '' }}"
-                  data-valor="{{ l.valor }}">
+                  data-valor="{{ l.valor }}"
+                  data-sub="{{ l.sub_id }}">
                 <td style="padding:6px;white-space:nowrap;color:var(--text-dim);">{{ l.data.strftime('%d/%m') if l.data else '—' }}</td>
                 <td style="padding:6px;">{{ l.desc }}{% if l.parcela %} <span style="color:var(--text-faint);">{{ l.parcela }}</span>{% endif %}{% if l.sub %} <span style="font-size:11px;padding:1px 6px;border-radius:999px;border:1px solid var(--border-strong);color:var(--text-dim);white-space:nowrap;">↳ {{ l.sub }}</span>{% endif %}</td>
                 <td style="padding:6px;white-space:nowrap;color:var(--text-dim);">{{ l.cartao }}</td>
@@ -150,15 +174,11 @@
               {% endfor %}
             </tbody>
             <tbody>
-              {% for nome, val in g.subs %}
-              <tr {% if loop.first %}style="border-top:1px solid var(--border-strong);"{% endif %}>
-                <td colspan="3" style="padding:4px 6px;color:var(--text-dim);">↳ {{ nome or 'sem subcategoria' }}</td>
-                <td style="padding:4px 6px;text-align:right;color:var(--text-dim);" class="mono">{{ val|brl }}</td>
-              </tr>
-              {% endfor %}
-              <tr style="border-top:1px solid var(--border-strong);">
-                <td colspan="3" style="padding:6px;color:var(--text-dim);">{{ g.lancamentos|length }} lançamento(s){% if g.subs %} · total com subcategorias{% endif %}</td>
-                <td style="padding:6px;text-align:right;font-weight:700;">{{ g.spent|brl }}</td>
+              <tr class="lanc-rodape" style="border-top:1px solid var(--border-strong);"
+                  data-texto="{{ g.lancamentos|length }} lançamento(s){% if g.subs_det %} · todas as subcategorias{% endif %}"
+                  data-total="{{ g.spent }}">
+                <td colspan="3" class="lanc-rodape-txt" style="padding:6px;color:var(--text-dim);">{{ g.lancamentos|length }} lançamento(s){% if g.subs_det %} · todas as subcategorias{% endif %}</td>
+                <td class="lanc-rodape-val" style="padding:6px;text-align:right;font-weight:700;">{{ g.spent|brl }}</td>
               </tr>
             </tbody>
           </table>
@@ -269,6 +289,30 @@ document.querySelectorAll(".lanc-ord").forEach(function (th) {
       return r !== 0 ? r * sinal : (parseInt(a.dataset.ordem, 10) - parseInt(b.dataset.ordem, 10));
     });
     linhas.forEach(function (l) { corpo.appendChild(l); });
+  });
+});
+// Filtro dos lançamentos por subcategoria (toque de novo para mostrar todos)
+document.querySelectorAll(".sub-filtro").forEach(function (bt) {
+  bt.addEventListener("click", function (ev) {
+    ev.stopPropagation();
+    var caixa = bt.closest("td"), ativo = bt.dataset.ativo === "1";
+    caixa.querySelectorAll(".sub-filtro").forEach(function (b) {
+      b.dataset.ativo = ""; b.style.borderColor = ""; b.style.boxShadow = "";
+    });
+    var sub = ativo ? null : bt.dataset.sub, n = 0, tot = 0;
+    if (!ativo) { bt.dataset.ativo = "1"; bt.style.borderColor = "#7ea66b"; bt.style.boxShadow = "0 0 0 1px #7ea66b inset"; }
+    caixa.querySelectorAll(".lanc-linha").forEach(function (l) {
+      var mostra = sub === null || l.dataset.sub === sub;
+      l.style.display = mostra ? "" : "none";
+      if (mostra) { n++; tot += parseFloat(l.dataset.valor) || 0; }
+    });
+    var rod = caixa.querySelector(".lanc-rodape");
+    if (rod) {
+      rod.querySelector(".lanc-rodape-txt").textContent = sub === null ? rod.dataset.texto
+        : n + " lançamento(s) em " + bt.dataset.nome;
+      rod.querySelector(".lanc-rodape-val").textContent = "R$ " + (sub === null ? parseFloat(rod.dataset.total) : tot)
+        .toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    }
   });
 });
 document.querySelectorAll(".evo-row").forEach(function (tr) {

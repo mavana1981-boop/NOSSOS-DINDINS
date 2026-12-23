@@ -410,6 +410,38 @@ def _dados_evolucao(user_id, ciclo_off=0, somente_dono=True):
             _subs[_n] = _subs.get(_n, 0.0) + float(_e.amount)
         _tem_sub = any(k is not None for k in _subs)
 
+        # Quadro por subcategoria (expandido): todas as subcategorias do gasto,
+        # mesmo sem compra no ciclo, com orçado, gasto e saldo de cada uma.
+        _exp_evo = Expense.query.get(it["expense_id"])
+        _defs = list(getattr(_exp_evo, "subcategorias", None) or [])
+        _subs_det = []
+        if _defs or _tem_sub:
+            _acc = {}
+            for _e in _lancs:
+                _k = _e.subcategoria_id or 0
+                _g, _q = _acc.get(_k, (0.0, 0))
+                _acc[_k] = (_g + float(_e.amount), _q + 1)
+            _vistos = set()
+            for _sd in _defs:
+                _g, _q = _acc.get(_sd.id, (0.0, 0))
+                _orc = float(_sd.valor) if _sd.valor is not None else None
+                _subs_det.append({"id": _sd.id, "nome": _sd.nome, "gasto": round(_g, 2),
+                                  "n": _q, "orcado": _orc,
+                                  "saldo": round(_orc - _g, 2) if _orc is not None else None})
+                _vistos.add(_sd.id)
+            for _e in _lancs:   # subcategoria usada que não é deste gasto (raro)
+                _k = _e.subcategoria_id
+                if _k and _k not in _vistos and _e.subcategoria:
+                    _g, _q = _acc[_k]
+                    _subs_det.append({"id": _k, "nome": _e.subcategoria.nome, "gasto": round(_g, 2),
+                                      "n": _q, "orcado": None, "saldo": None})
+                    _vistos.add(_k)
+            _subs_det.sort(key=lambda s: (-s["gasto"], s["nome"].lower()))
+            _g0, _q0 = _acc.get(0, (0.0, 0))
+            if _q0:
+                _subs_det.append({"id": 0, "nome": "Sem subcategoria", "gasto": round(_g0, 2),
+                                  "n": _q0, "orcado": None, "saldo": None})
+
         def _ordenar_subs(d):
             # Maior valor primeiro; "sem subcategoria" sempre por último
             return [(k, round(v, 2)) for k, v in
@@ -425,6 +457,7 @@ def _dados_evolucao(user_id, ciclo_off=0, somente_dono=True):
                 "valor": float(e.amount),
                 "sub": (e.subcategoria.nome
                         if e.subcategoria_id and e.subcategoria else None),
+                "sub_id": e.subcategoria_id or 0,
             }
         _partes = []
         _cfg = _metas_cfg.get(it["expense_id"])
@@ -468,6 +501,7 @@ def _dados_evolucao(user_id, ciclo_off=0, somente_dono=True):
             "restante_metas": round(sum(p["meta"] for p in _partes) - sum(p["gasto"] for p in _partes), 2),
             # Subtotais por subcategoria (só quando alguma foi usada)
             "subs": _ordenar_subs(_subs) if _tem_sub else [],
+            "subs_det": _subs_det,
             "lancamentos": [_lanc_dict(e) for e in _lancs],
             "desc": it["desc"],
             "planned": it["planned"], "spent": it["spent"], "pct": it["pct"],
