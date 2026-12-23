@@ -2438,3 +2438,39 @@ def restaurar_entry(card_id, entry_id):
         _check_excedente(entry.expense_id)
     from flask import jsonify as _j
     return _j({"ok": True, "parcelas_futuras": n})
+
+
+# ─────────────────────────────────────────────────────────────
+#  Subcategoria em lote: marca vários lançamentos numa subcategoria
+#  SEM passar pelo formulário de edição (que reposiciona a fatura em
+#  mês aberto). Só troca subcategoria_id; fatura, valor e vínculo ficam
+#  como estão. O lançamento precisa estar no mesmo gasto da subcategoria.
+# ─────────────────────────────────────────────────────────────
+@cards_bp.route("/subcategoria/atribuir", methods=["POST"])
+@login_required
+def atribuir_subcategoria_lote():
+    from app.models import Subcategoria
+    sub_raw = (request.form.get("subcategoria_id") or "").strip()
+    sub = Subcategoria.query.get(int(sub_raw)) if sub_raw.isdigit() else None
+    if sub_raw not in ("", "0") and (sub is None or sub.user_id != current_user.id):
+        abort(403)
+    ids = [int(x) for x in request.form.get("entry_ids", "").replace(";", ",").split(",")
+           if x.strip().isdigit()]
+    alterados, ignorados = 0, 0
+    for e in CardEntry.query.filter(CardEntry.id.in_(ids)).all() if ids else []:
+        if e.user_id != current_user.id or (e.card and e.card.user_id != current_user.id):
+            ignorados += 1
+            continue
+        if sub is not None and e.expense_id != sub.expense_id:
+            ignorados += 1
+            continue
+        e.subcategoria_id = sub.id if sub is not None else None
+        alterados += 1
+    db.session.commit()
+    nome = sub.nome if sub is not None else "sem subcategoria"
+    if request.headers.get("Accept", "").startswith("application/json") or request.form.get("json"):
+        from flask import jsonify
+        return jsonify(ok=True, alterados=alterados, ignorados=ignorados, subcategoria=nome)
+    flash(f"{alterados} lançamento(s) marcado(s) em “{nome}”"
+          + (f" · {ignorados} ignorado(s) (outro gasto)" if ignorados else "") + ".", "success")
+    return redirect(request.referrer or url_for("cards.list_cards"))
