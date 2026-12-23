@@ -133,13 +133,14 @@
               {% for s in g.subs_det %}
               {% set _estourou = s.orcado is not none and s.gasto > s.orcado + 0.004 %}
               <button type="button" class="sub-filtro" data-sub="{{ s.id }}" data-nome="{{ s.nome }}"
+                      data-orcado="{{ s.orcado if s.orcado is not none else '' }}"
                       style="text-align:left;padding:8px 10px;border:1px solid var(--border);border-radius:10px;background:var(--bg-card);color:var(--text);cursor:pointer;font:inherit;">
-                <div style="font-size:12px;color:var(--text-dim);">↳ {{ s.nome }} <span style="color:var(--text-faint);">({{ s.n }})</span></div>
-                <div class="mono" style="font-size:14px;font-weight:700;margin-top:2px;color:{{ '#c4654a' if _estourou else 'var(--text)' }};">{{ s.gasto|brl }}</div>
+                <div style="font-size:12px;color:var(--text-dim);">↳ {{ s.nome }} <span class="sub-n" style="color:var(--text-faint);">({{ s.n }})</span></div>
+                <div class="mono sub-g" style="font-size:14px;font-weight:700;margin-top:2px;color:{{ '#c4654a' if _estourou else 'var(--text)' }};">{{ s.gasto|brl }}</div>
                 {% if s.orcado is not none %}
                 <div style="font-size:11px;color:var(--text-faint);margin-top:1px;">
                   de {{ s.orcado|brl }} ·
-                  <span style="color:{{ '#c4654a' if _estourou else '#7ea66b' }};">{{ 'saldo ' ~ (s.saldo|brl) if not _estourou else (s.saldo|abs|brl) ~ ' acima' }}</span>
+                  <span class="sub-saldo" style="color:{{ '#c4654a' if _estourou else '#7ea66b' }};">{{ 'saldo ' ~ (s.saldo|brl) if not _estourou else (s.saldo|abs|brl) ~ ' acima' }}</span>
                 </div>
                 {% endif %}
               </button>
@@ -167,7 +168,15 @@
                   data-valor="{{ l.valor }}"
                   data-sub="{{ l.sub_id }}">
                 <td style="padding:6px;white-space:nowrap;color:var(--text-dim);">{{ l.data.strftime('%d/%m') if l.data else '—' }}</td>
-                <td style="padding:6px;">{{ l.desc }}{% if l.parcela %} <span style="color:var(--text-faint);">{{ l.parcela }}</span>{% endif %}{% if l.sub %} <span style="font-size:11px;padding:1px 6px;border-radius:999px;border:1px solid var(--border-strong);color:var(--text-dim);white-space:nowrap;">↳ {{ l.sub }}</span>{% endif %}</td>
+                <td style="padding:6px;">{{ l.desc }}{% if l.parcela %} <span style="color:var(--text-faint);">{{ l.parcela }}</span>{% endif %}{% if g.subs_opcoes %}
+                  <select class="sub-sel" data-entry="{{ l.id }}" title="Subcategoria deste lançamento"
+                          style="margin-left:6px;font-size:11px;padding:1px 4px;border-radius:999px;border:1px solid var(--border-strong);background:var(--bg-card);color:{{ 'var(--text)' if l.sub_id else 'var(--text-faint)' }};max-width:170px;">
+                    <option value="0" {% if not l.sub_id %}selected{% endif %}>↳ sem subcategoria</option>
+                    {% for sid, snome in g.subs_opcoes %}
+                    <option value="{{ sid }}" {% if l.sub_id == sid %}selected{% endif %}>↳ {{ snome }}</option>
+                    {% endfor %}
+                  </select>
+                  {% elif l.sub %} <span style="font-size:11px;padding:1px 6px;border-radius:999px;border:1px solid var(--border-strong);color:var(--text-dim);white-space:nowrap;">↳ {{ l.sub }}</span>{% endif %}</td>
                 <td style="padding:6px;white-space:nowrap;color:var(--text-dim);">{{ l.cartao }}</td>
                 <td style="padding:6px;text-align:right;white-space:nowrap;font-weight:600;">{{ l.valor|brl }}</td>
               </tr>
@@ -289,6 +298,51 @@ document.querySelectorAll(".lanc-ord").forEach(function (th) {
       return r !== 0 ? r * sinal : (parseInt(a.dataset.ordem, 10) - parseInt(b.dataset.ordem, 10));
     });
     linhas.forEach(function (l) { corpo.appendChild(l); });
+  });
+});
+// Enquadrar manualmente cada lançamento numa subcategoria (salva na hora)
+function _brlEvo(v) { return "R$ " + v.toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 }); }
+function _recalcSubs(caixa) {
+  var acc = {};
+  caixa.querySelectorAll(".lanc-linha").forEach(function (l) {
+    var k = l.dataset.sub || "0", a = acc[k] || (acc[k] = { g: 0, n: 0 });
+    a.g += parseFloat(l.dataset.valor) || 0; a.n++;
+  });
+  caixa.querySelectorAll(".sub-filtro").forEach(function (b) {
+    var a = acc[b.dataset.sub] || { g: 0, n: 0 };
+    b.querySelector(".sub-n").textContent = "(" + a.n + ")";
+    var g = b.querySelector(".sub-g"); g.textContent = _brlEvo(a.g);
+    var orc = b.dataset.orcado === "" ? null : parseFloat(b.dataset.orcado);
+    var est = orc !== null && a.g > orc + 0.004;
+    g.style.color = est ? "#c4654a" : "var(--text)";
+    var sd = b.querySelector(".sub-saldo");
+    if (sd && orc !== null) {
+      sd.textContent = est ? _brlEvo(a.g - orc) + " acima" : "saldo " + _brlEvo(orc - a.g);
+      sd.style.color = est ? "#c4654a" : "#7ea66b";
+    }
+  });
+}
+document.querySelectorAll(".sub-sel").forEach(function (sel) {
+  sel.dataset.anterior = sel.value;
+  sel.addEventListener("click", function (ev) { ev.stopPropagation(); });
+  sel.addEventListener("change", function (ev) {
+    ev.stopPropagation();
+    var linha = sel.closest(".lanc-linha"), caixa = sel.closest("td[colspan]");
+    var fd = new FormData();
+    fd.append("subcategoria_id", sel.value); fd.append("entry_ids", sel.dataset.entry); fd.append("json", "1");
+    sel.disabled = true;
+    fetch("/cartoes/subcategoria/atribuir", { method: "POST", body: fd, credentials: "same-origin" })
+      .then(function (r) { return r.ok ? r.json() : Promise.reject(r.status); })
+      .then(function (j) {
+        if (!j.ok || !j.alterados) throw new Error("não alterado");
+        sel.dataset.anterior = sel.value; linha.dataset.sub = sel.value;
+        sel.style.color = sel.value === "0" ? "var(--text-faint)" : "var(--text)";
+        _recalcSubs(caixa);
+        var ativo = caixa.querySelector('.sub-filtro[data-ativo="1"]');
+        if (ativo) { ativo.click(); ativo.click(); }   // reaplica o filtro aberto
+      })
+      .catch(function () { sel.value = sel.dataset.anterior; alert("Não foi possível salvar a subcategoria. Tente de novo."); })
+      .finally(function () { sel.disabled = false; });
   });
 });
 // Filtro dos lançamentos por subcategoria (toque de novo para mostrar todos)

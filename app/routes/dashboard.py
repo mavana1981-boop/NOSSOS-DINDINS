@@ -438,7 +438,7 @@ def _dados_evolucao(user_id, ciclo_off=0, somente_dono=True):
                     _vistos.add(_k)
             _subs_det.sort(key=lambda s: (-s["gasto"], s["nome"].lower()))
             _g0, _q0 = _acc.get(0, (0.0, 0))
-            if _q0:
+            if _q0 or _defs:
                 _subs_det.append({"id": 0, "nome": "Sem subcategoria", "gasto": round(_g0, 2),
                                   "n": _q0, "orcado": None, "saldo": None})
 
@@ -458,6 +458,7 @@ def _dados_evolucao(user_id, ciclo_off=0, somente_dono=True):
                 "sub": (e.subcategoria.nome
                         if e.subcategoria_id and e.subcategoria else None),
                 "sub_id": e.subcategoria_id or 0,
+                "id": e.id,
             }
         _partes = []
         _cfg = _metas_cfg.get(it["expense_id"])
@@ -502,6 +503,8 @@ def _dados_evolucao(user_id, ciclo_off=0, somente_dono=True):
             # Subtotais por subcategoria (só quando alguma foi usada)
             "subs": _ordenar_subs(_subs) if _tem_sub else [],
             "subs_det": _subs_det,
+            # Opções para enquadrar cada lançamento numa subcategoria (select)
+            "subs_opcoes": [(_sd.id, _sd.nome) for _sd in _defs],
             "lancamentos": [_lanc_dict(e) for e in _lancs],
             "desc": it["desc"],
             "planned": it["planned"], "spent": it["spent"], "pct": it["pct"],
