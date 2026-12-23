@@ -473,6 +473,22 @@ def add_subcategoria(expense_id):
         abort(403)
     nome = (request.form.get("nome") or "").strip()[:80]
     valor = _parse_valor_sub(request.form.get("valor"))
+    if request.form.get("json"):
+        # Criação rápida (Evolução diária): devolve a subcategoria criada ou a já existente
+        from flask import jsonify
+        if not nome:
+            return jsonify(ok=False, erro="Informe o nome da subcategoria."), 400
+        existente = Subcategoria.query.filter(Subcategoria.expense_id == e.id,
+                                              db.func.lower(Subcategoria.nome) == nome.lower()).first()
+        if existente:
+            return jsonify(ok=True, id=existente.id, nome=existente.nome, existia=True)
+        sub = Subcategoria(user_id=current_user.id, expense_id=e.id, nome=nome, valor=valor)
+        db.session.add(sub)
+        db.session.flush()
+        db.session.refresh(e)
+        _recalcular_pelos_subgastos(e)
+        db.session.commit()
+        return jsonify(ok=True, id=sub.id, nome=sub.nome, existia=False)
     if not nome:
         flash("Informe o nome da subcategoria.", "danger")
     elif Subcategoria.query.filter(Subcategoria.expense_id == e.id,
