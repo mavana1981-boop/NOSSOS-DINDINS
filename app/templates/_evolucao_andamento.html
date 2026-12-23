@@ -169,12 +169,13 @@
                   data-sub="{{ l.sub_id }}">
                 <td style="padding:6px;white-space:nowrap;color:var(--text-dim);">{{ l.data.strftime('%d/%m') if l.data else '—' }}</td>
                 <td style="padding:6px;">{{ l.desc }}{% if l.parcela %} <span style="color:var(--text-faint);">{{ l.parcela }}</span>{% endif %}{% if g.subs_opcoes %}
-                  <select class="sub-sel" data-entry="{{ l.id }}" title="Subcategoria deste lançamento"
+                  <select class="sub-sel" data-entry="{{ l.id }}" data-expense="{{ g.expense_id }}" title="Subcategoria deste lançamento"
                           style="margin-left:6px;font-size:11px;padding:1px 4px;border-radius:999px;border:1px solid var(--border-strong);background:var(--bg-card);color:{{ 'var(--text)' if l.sub_id else 'var(--text-faint)' }};max-width:170px;">
                     <option value="0" {% if not l.sub_id %}selected{% endif %}>↳ sem subcategoria</option>
                     {% for sid, snome in g.subs_opcoes %}
                     <option value="{{ sid }}" {% if l.sub_id == sid %}selected{% endif %}>↳ {{ snome }}</option>
                     {% endfor %}
+                    <option value="nova">＋ Nova subcategoria…</option>
                   </select>
                   {% elif l.sub %} <span style="font-size:11px;padding:1px 6px;border-radius:999px;border:1px solid var(--border-strong);color:var(--text-dim);white-space:nowrap;">↳ {{ l.sub }}</span>{% endif %}</td>
                 <td style="padding:6px;white-space:nowrap;color:var(--text-dim);">{{ l.cartao }}</td>
@@ -327,6 +328,30 @@ document.querySelectorAll(".sub-sel").forEach(function (sel) {
   sel.addEventListener("click", function (ev) { ev.stopPropagation(); });
   sel.addEventListener("change", function (ev) {
     ev.stopPropagation();
+    if (sel.value === "nova") {
+      var nome = (window.prompt("Nome da nova subcategoria:") || "").trim();
+      if (!nome) { sel.value = sel.dataset.anterior; return; }
+      sel.disabled = true;
+      var fn = new FormData(); fn.append("nome", nome); fn.append("json", "1");
+      fetch("/gastos/" + sel.dataset.expense + "/subcategorias", { method: "POST", body: fn, credentials: "same-origin" })
+        .then(function (r) { return r.json(); })
+        .then(function (j) {
+          if (!j.ok) throw new Error(j.erro || "erro");
+          var fa = new FormData();
+          fa.append("subcategoria_id", j.id); fa.append("entry_ids", sel.dataset.entry); fa.append("json", "1");
+          return fetch("/cartoes/subcategoria/atribuir", { method: "POST", body: fa, credentials: "same-origin" });
+        })
+        .then(function (r) { if (!r.ok) throw new Error("atribuir"); })
+        .then(function () {
+          // Recarrega já com o gasto aberto, para a nova subcategoria entrar nos quadros e seletores
+          location.hash = "metas-" + sel.dataset.expense; location.reload();
+        })
+        .catch(function (e) {
+          sel.value = sel.dataset.anterior; sel.disabled = false;
+          alert("Não foi possível criar a subcategoria: " + (e.message || e));
+        });
+      return;
+    }
     var linha = sel.closest(".lanc-linha"), caixa = sel.closest("td[colspan]");
     var fd = new FormData();
     fd.append("subcategoria_id", sel.value); fd.append("entry_ids", sel.dataset.entry); fd.append("json", "1");
